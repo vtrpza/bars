@@ -15,6 +15,7 @@
 #include <QTemporaryDir>
 #include <QTextDocument>
 #include <QtTest>
+#include <algorithm>
 
 #include "backend.h"
 #include "filepicker.h"
@@ -44,6 +45,24 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
             return found;
     }
     return nullptr;
+}
+
+QList<QQuickItem *> itemsNamed(QQuickItem *from, const QString &name) {
+    QList<QQuickItem *> found;
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            found.append(child);
+        found.append(itemsNamed(child, name));
+    }
+    return found;
+}
+
+QList<QQuickItem *> songMapEntries(QQuickItem *root) {
+    QList<QQuickItem *> entries = itemsNamed(root, QStringLiteral("songMapEntry"));
+    std::sort(entries.begin(), entries.end(), [](QQuickItem *a, QQuickItem *b) {
+        return a->property("planIndex").toInt() < b->property("planIndex").toInt();
+    });
+    return entries;
 }
 
 QString fakeHyprctl(const QString &directory) {
@@ -541,6 +560,7 @@ private slots:
 
     void windowLoadsAndAnswersTheKeyboard() {
         QTemporaryDir dir;
+        QVERIFY(dir.isValid());
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
@@ -548,7 +568,12 @@ private slots:
         Backend backend(&theme, &picker);
 
         const QString samplePath = dir.filePath(QStringLiteral("verse.txt"));
-        QVERIFY(write(samplePath, "Piso bem pesado, vidro bem fechado\nClima tá gelado, plano já traçado\n"));
+        QVERIFY(write(samplePath, "Piso bem pesado, vidro bem fechado\nClima tá gelado, plano já traçado\n"
+                                  "Canta alto no refrão\nSegura o tom no refrão"));
+        QVERIFY(write(samplePath + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"Teste de Mapa",
+                          "sections":[{"label":"Verso","kind":"verse","bars":3},
+                                      {"label":"Refrão","kind":"chorus","bars":2}]})"));
         QVERIFY(backend.openPath(samplePath));
 
         QQmlApplicationEngine engine;
@@ -568,10 +593,93 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
+        // Song map is visible with one entry per section and live progress.
+        auto *songMap = item(window->contentItem(), "songMap");
+        QVERIFY(songMap);
+        QVERIFY(songMap->isVisible());
+        auto *songMapEmpty = item(window->contentItem(), "songMapEmpty");
+        QVERIFY(songMapEmpty);
+        QVERIFY(!songMapEmpty->isVisible());
+        QTRY_VERIFY(songMapEntries(window->contentItem()).size() == 2);
+        QList<QQuickItem *> entries = songMapEntries(window->contentItem());
+        QCOMPARE(entries.at(0)->property("entryLabel").toString(), QStringLiteral("Verso"));
+        QCOMPARE(entries.at(0)->property("kindKey").toString(), QStringLiteral("verse"));
+        QCOMPARE(entries.at(0)->property("targetBars").toInt(), 3);
+        QCOMPARE(entries.at(0)->property("filledBars").toInt(), 3);
+        QCOMPARE(entries.at(0)->property("stateKey").toString(), QStringLiteral("complete"));
+        QCOMPARE(entries.at(0)->property("active").toBool(), true);
+        QCOMPARE(item(entries.at(0), "sectionEntryCounts")->property("text").toString(),
+                 QStringLiteral("3/3 bars"));
+        QCOMPARE(item(entries.at(0), "sectionEntryState")->property("text").toString(),
+                 QStringLiteral("Complete"));
+        QCOMPARE(entries.at(1)->property("entryLabel").toString(), QStringLiteral("Refrão"));
+        QCOMPARE(entries.at(1)->property("targetBars").toInt(), 2);
+        QCOMPARE(entries.at(1)->property("filledBars").toInt(), 1);
+        QCOMPARE(entries.at(1)->property("stateKey").toString(), QStringLiteral("in_progress"));
+        QCOMPARE(entries.at(1)->property("active").toBool(), false);
+        QCOMPARE(item(entries.at(1), "sectionEntryCounts")->property("text").toString(),
+                 QStringLiteral("1/2 bars"));
+        QCOMPARE(item(entries.at(1), "sectionEntryState")->property("text").toString(),
+                 QStringLiteral("In progress"));
+
         // Live active syllable telemetry reflects the first lyric line.
         auto *sylLabel = item(window->contentItem(), "activeSyllables");
         QVERIFY(sylLabel);
         QTRY_COMPARE(sylLabel->property("text").toString(), QString("12"));
+
+        // Ctrl+P loads through the picker; a broken plan shows a translated
+        // error and leaves lyric text, dirty state and the previous map intact.
+        auto *editor = item(window->contentItem(), "editor");
+        QVERIFY(editor);
+        const QString brokenPath = dir.filePath(QStringLiteral("broken.bars.json"));
+        QVERIFY(write(brokenPath, R"({"schema":"bars.structure-plan/v1","title":"Ruim",
+            "sections":[{"label":"Verso","kind":"verse"}]})"));
+        const QString textBeforeBroken = editor->property("text").toString();
+        const QVariantList mapBeforeBroken = backend.songMap();
+        QVERIFY(!backend.dirty());
+        picker.nextOpenPath = brokenPath;
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(backend.errorMessage().contains(QStringLiteral("broken.bars.json")));
+        auto *errorBanner = item(window->contentItem(), "errorBanner");
+        QVERIFY(errorBanner);
+        QTRY_VERIFY(errorBanner->isVisible());
+        auto *errorText = item(window->contentItem(), "errorText");
+        QVERIFY(errorText);
+        QVERIFY(errorText->property("text").toString().contains(QStringLiteral("broken.bars.json")));
+        QVERIFY(errorText->property("text").toString().contains(QStringLiteral("$.sections[0].bars")));
+        QCOMPARE(editor->property("text").toString(), textBeforeBroken);
+        QCOMPARE(backend.songMap(), mapBeforeBroken);
+        QCOMPARE(backend.planTitle(), QStringLiteral("Teste de Mapa"));
+        QVERIFY(!backend.dirty());
+        auto *errorDismiss = item(window->contentItem(), "errorDismissButton");
+        QVERIFY(errorDismiss);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          errorDismiss->mapToScene(QPointF(errorDismiss->width() / 2,
+                                                           errorDismiss->height() / 2)).toPoint());
+        QTRY_VERIFY(!errorBanner->isVisible());
+
+        // Typing another bar refreshes the section progress live.
+        editor->forceActiveFocus();
+        QTRY_VERIFY(editor->hasActiveFocus());
+        const int end = editor->property("length").toInt();
+        QVERIFY(QMetaObject::invokeMethod(editor, "insert", Q_ARG(int, end),
+                                          Q_ARG(QString, QStringLiteral("\nNova linha"))));
+        QTRY_VERIFY((entries = songMapEntries(window->contentItem())).size() == 2
+                    && entries.at(1)->property("filledBars").toInt() == 2);
+        QCOMPARE(entries.at(1)->property("stateKey").toString(), QStringLiteral("complete"));
+        QCOMPARE(item(entries.at(1), "sectionEntryCounts")->property("text").toString(),
+                 QStringLiteral("2/2 bars"));
+        QCOMPARE(item(entries.at(1), "sectionEntryState")->property("text").toString(),
+                 QStringLiteral("Complete"));
+
+        // Clicking a section jumps the editor cursor to its first bar slot.
+        QQuickItem *refraoEntry = entries.at(1);
+        const QPoint clickPoint = refraoEntry->mapToScene(QPointF(refraoEntry->width() / 2,
+                                                                  refraoEntry->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, clickPoint);
+        QTRY_COMPARE(backend.activeSectionIndex(), 1);
+        QCOMPARE(editor->property("cursorPosition").toInt(), backend.sectionStartPosition(1));
+        QTRY_VERIFY(editor->hasActiveFocus());
 
         // Ctrl+H cycles highlight mode.
         QCOMPARE(backend.highlightMode(), 0);
@@ -595,6 +703,162 @@ private slots:
         QTRY_VERIFY(help->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void songMapWindowShowsPlanAndTracksTyping() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("mapa.txt"));
+        const QString lyrics = QStringLiteral("[Verso]\num dois\n[Refrão]\ntres");
+        QVERIFY(write(lyricsPath, lyrics.toUtf8()));
+        const QString planPath = lyricsPath + QStringLiteral(".bars.json");
+        QVERIFY(write(planPath, R"({"schema":"bars.structure-plan/v1","title":"Mapa",
+            "sections":[{"label":"Verso","kind":"verse","bars":2},
+                        {"label":"Refrão","kind":"chorus","bars":2}]})"));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        QTRY_VERIFY(songMapEntries(window->contentItem()).size() == 2);
+        QList<QQuickItem *> entries = songMapEntries(window->contentItem());
+        auto *editor = item(window->contentItem(), "editor");
+        QVERIFY(editor);
+        const QString beforeClear = editor->property("text").toString();
+        const QString beforeClearPath = backend.filePath();
+
+        // Clear plan returns to the empty state without touching the lyrics.
+        auto *clearButton = item(window->contentItem(), "clearPlanButton");
+        QVERIFY(clearButton);
+        QVERIFY(clearButton->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          clearButton->mapToScene(QPointF(clearButton->width() / 2,
+                                                          clearButton->height() / 2)).toPoint());
+        QTRY_VERIFY(!backend.hasPlan());
+        auto *emptyLabel = item(window->contentItem(), "songMapEmpty");
+        QVERIFY(emptyLabel);
+        QTRY_VERIFY(emptyLabel->isVisible());
+        QCOMPARE(editor->property("text").toString(), beforeClear);
+        QCOMPARE(backend.filePath(), beforeClearPath);
+        QVERIFY(QFileInfo::exists(planPath));
+
+        // The visible load action replaces the plan through the existing picker.
+        auto *loadButton = item(window->contentItem(), "loadPlanButton");
+        QVERIFY(loadButton);
+        picker.nextOpenPath = planPath;
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          loadButton->mapToScene(QPointF(loadButton->width() / 2,
+                                                         loadButton->height() / 2)).toPoint());
+        QTRY_VERIFY(backend.hasPlan());
+        QTRY_VERIFY((entries = songMapEntries(window->contentItem())).size() == 2);
+        QVERIFY(!emptyLabel->isVisible());
+
+        // Typing updates progress without saving or reopening.
+        editor->forceActiveFocus();
+        QTRY_VERIFY(editor->hasActiveFocus());
+        const int end = editor->property("length").toInt();
+        QVERIFY(QMetaObject::invokeMethod(editor, "insert", Q_ARG(int, end),
+                                          Q_ARG(QString, QStringLiteral("\nquatro"))));
+        QTRY_VERIFY((entries = songMapEntries(window->contentItem())).size() == 2
+                    && entries.at(1)->property("filledBars").toInt() == 2);
+        QCOMPARE(entries.at(1)->property("stateKey").toString(), QStringLiteral("complete"));
+        QCOMPARE(editor->property("text").toString(), beforeClear + QStringLiteral("\nquatro"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void songMapWindowJumpsToSectionAndShowsErrors() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("jumps.txt"));
+        const QString lyrics = QStringLiteral("[Verso]\nprimeira linha\n[Refrão]\nsegunda linha");
+        QVERIFY(write(lyricsPath, lyrics.toUtf8()));
+        QVERIFY(write(lyricsPath + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"Saltos",
+                          "sections":[{"label":"Verso","kind":"verse","bars":1},
+                                      {"label":"Refrão","kind":"chorus","bars":1}]})"));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        QTRY_VERIFY(songMapEntries(window->contentItem()).size() == 2);
+        auto *editor = item(window->contentItem(), "editor");
+        QVERIFY(editor);
+        QList<QQuickItem *> entries = songMapEntries(window->contentItem());
+
+        // Keyboard activation on a focused section entry jumps and focuses the editor.
+        QQuickItem *refraoEntry = entries.at(1);
+        refraoEntry->forceActiveFocus();
+        QTRY_VERIFY(refraoEntry->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.activeSectionIndex(), 1);
+        QCOMPARE(editor->property("cursorPosition").toInt(), backend.sectionStartPosition(1));
+        QCOMPARE(editor->property("cursorPosition").toInt(), lyrics.indexOf(QStringLiteral("[Refrão]")));
+        QTRY_VERIFY(editor->hasActiveFocus());
+
+        // An invalid explicit load keeps the previous plan and the lyric text.
+        const QString brokenPath = dir.filePath(QStringLiteral("quebrado.bars.json"));
+        QVERIFY(write(brokenPath, R"({"schema":"bars.structure-plan/v1","title":"Quebrado",
+            "sections":[{"label":"Verso","kind":"verse","bars":99}]})"));
+        const QString textBefore = editor->property("text").toString();
+        const QVariantList mapBefore = backend.songMap();
+        picker.nextOpenPath = brokenPath;
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(backend.errorMessage().contains(QStringLiteral("quebrado.bars.json")));
+        auto *errorBanner = item(window->contentItem(), "errorBanner");
+        QVERIFY(errorBanner);
+        QTRY_VERIFY(errorBanner->isVisible());
+        auto *errorText = item(window->contentItem(), "errorText");
+        QVERIFY(errorText);
+        QVERIFY(errorText->property("text").toString().contains(QStringLiteral("$.sections[0].bars")));
+        QCOMPARE(editor->property("text").toString(), textBefore);
+        QCOMPARE(backend.songMap(), mapBefore);
+        QCOMPARE(backend.planTitle(), QStringLiteral("Saltos"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
