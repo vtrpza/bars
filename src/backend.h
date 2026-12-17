@@ -9,6 +9,7 @@
 #include <QVariantMap>
 
 #include "phonetics.h"
+#include "structureplan.h"
 
 class FilePicker;
 class RapHighlighter;
@@ -24,6 +25,11 @@ class Backend : public QObject {
     Q_PROPERTY(int loadRevision READ loadRevision NOTIFY documentReloaded)
     Q_PROPERTY(bool dirty READ dirty NOTIFY dirtyChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorChanged)
+    Q_PROPERTY(bool hasPlan READ hasPlan NOTIFY planChanged)
+    Q_PROPERTY(QString planPath READ planPath NOTIFY planChanged)
+    Q_PROPERTY(QString planTitle READ planTitle NOTIFY planChanged)
+    Q_PROPERTY(QVariantList songMap READ songMap NOTIFY songMapChanged)
+    Q_PROPERTY(int activeSectionIndex READ activeSectionIndex NOTIFY songMapChanged)
 
     Q_PROPERTY(int highlightMode READ highlightMode NOTIFY highlightModeChanged)
     Q_PROPERTY(bool splitStencil READ splitStencil NOTIFY stencilChanged)
@@ -61,6 +67,11 @@ public:
     int loadRevision() const { return m_loadRevision; }
     bool dirty() const { return m_dirty; }
     QString errorMessage() const { return m_errorMessage; }
+    bool hasPlan() const { return !m_planPath.isEmpty(); }
+    QString planPath() const { return m_planPath; }
+    QString planTitle() const { return m_plan.title; }
+    QVariantList songMap() const { return m_songMap; }
+    int activeSectionIndex() const { return m_activeSectionIndex; }
 
     int highlightMode() const { return m_highlightMode; }
     bool splitStencil() const { return m_splitStencil; }
@@ -98,6 +109,10 @@ public:
     Q_INVOKABLE void requestSaveAs();
     Q_INVOKABLE void newDocument();
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE bool loadPlan(const QString &path);
+    Q_INVOKABLE void requestLoadPlan();
+    Q_INVOKABLE void clearPlan();
+    Q_INVOKABLE int sectionStartPosition(int index) const;
 
     Q_INVOKABLE void onDocumentEdited();
     Q_INVOKABLE void updateCursorPosition(int position);
@@ -135,11 +150,15 @@ signals:
     void analysisChanged();
     void cursorChanged();
     void savedNotice();
+    void planChanged();
+    void songMapChanged();
 
 private:
     void runAnalysis();
     void rebuildMetricsAndFamilies();
     void refreshActiveLineTelemetry();
+    void rebuildSongMap();
+    bool replacePlan(const StructurePlan::Plan &plan, const QString &planPath);
     void updateDirtyState();
     void setError(const QString &msg);
     QString currentRawText() const;
@@ -189,4 +208,10 @@ private:
     QStringList m_wordSuggestions;
     QString m_activeRhymeFamily;
     QColor m_activeRhymeColor;
+
+    StructurePlan::Plan m_plan;
+    QString m_planPath;
+    QVariantList m_songMap;
+    int m_activeSectionIndex = -1;
+    bool m_pickerForPlan = false;
 };

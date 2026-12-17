@@ -14,6 +14,40 @@
 #include "raphighlighter.h"
 #include "theme.h"
 
+namespace {
+
+bool planEqual(const StructurePlan::Plan &a, const StructurePlan::Plan &b) {
+    if (a.title != b.title || a.bpm != b.bpm || a.sections.size() != b.sections.size())
+        return false;
+    for (int i = 0; i < a.sections.size(); ++i) {
+        const auto &left = a.sections.at(i);
+        const auto &right = b.sections.at(i);
+        if (left.label != right.label || left.kind != right.kind || left.bars != right.bars
+            || left.hint != right.hint)
+            return false;
+    }
+    return true;
+}
+
+bool songMapsEqual(const QVariantList &a, const QVariantList &b) {
+    if (a.size() != b.size())
+        return false;
+    for (int i = 0; i < a.size(); ++i) {
+        const QVariantMap left = a.at(i).toMap();
+        const QVariantMap right = b.at(i).toMap();
+        if (left.size() != right.size())
+            return false;
+        for (auto it = left.constBegin(); it != left.constEnd(); ++it) {
+            const auto found = right.constFind(it.key());
+            if (found == right.constEnd() || found.value() != it.value())
+                return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
 Backend::Backend(Theme *theme, FilePicker *picker, QObject *parent)
     : QObject(parent),
       m_theme(theme),
@@ -36,9 +70,20 @@ Backend::Backend(Theme *theme, FilePicker *picker, QObject *parent)
         });
     }
 
-    connect(m_picker, &FilePicker::openChosen, this, [this](const QString &path) { openPath(path); });
+    connect(m_picker, &FilePicker::openChosen, this, [this](const QString &path) {
+        if (m_pickerForPlan) {
+            m_pickerForPlan = false;
+            loadPlan(path);
+        } else {
+            openPath(path);
+        }
+    });
     connect(m_picker, &FilePicker::saveChosen, this, [this](const QString &path) { saveToPath(path); });
-    connect(m_picker, &FilePicker::failed, this, [this](const QString &reason) { setError(reason); });
+    connect(m_picker, &FilePicker::failed, this, [this](const QString &reason) {
+        m_pickerForPlan = false;
+        setError(reason);
+    });
+    connect(m_picker, &FilePicker::cancelled, this, [this] { m_pickerForPlan = false; });
 
     runAnalysis();
 }
@@ -128,6 +173,26 @@ bool Backend::openPath(const QString &path) {
     m_cursorPos = 0;
     m_cursorLine = 0;
     m_cursorColumn = 0;
+
+    // Opening lyrics always re-resolves the plan from the sibling sidecar.
+    StructurePlan::Plan nextPlan;
+    QString nextPlanPath;
+    QString sidecarError;
+    const QString sidecarPath = m_filePath + QStringLiteral(".bars.json");
+    if (QFileInfo::exists(sidecarPath)) {
+        const StructurePlan::ParseResult parsed = StructurePlan::parseFile(sidecarPath);
+        if (parsed.ok) {
+            nextPlan = parsed.plan;
+            nextPlanPath = sidecarPath;
+        } else {
+            sidecarError = tr("Invalid plan %1: %2")
+                               .arg(QFileInfo(sidecarPath).fileName(), parsed.error.message);
+        }
+    }
+    replacePlan(nextPlan, nextPlanPath);
+    if (!sidecarError.isEmpty())
+        setError(sidecarError);
+
     runAnalysis();
     if (m_analysis.detectedBpm > 0)
         setBpm(m_analysis.detectedBpm);
@@ -196,6 +261,7 @@ void Backend::newDocument() {
     m_cursorPos = 0;
     m_cursorLine = 0;
     m_cursorColumn = 0;
+    replacePlan(StructurePlan::Plan{}, QString());
     runAnalysis();
 }
 
@@ -211,6 +277,93 @@ void Backend::setError(const QString &msg) {
         m_errorMessage = msg;
         emit errorChanged();
     }
+}
+
+bool Backend::replacePlan(const StructurePlan::Plan &plan, const QString &planPath) {
+    const bool changed = (m_planPath != planPath) || !planEqual(m_plan, plan);
+    m_plan = plan;
+    m_planPath = planPath;
+    if (changed)
+        emit planChanged();
+    return changed;
+}
+
+void Backend::rebuildSongMap() {
+    const StructurePlan::Progress progress =
+        StructurePlan::computeProgress(m_plan, currentRawText(), m_cursorLine);
+    QVariantList next;
+    next.reserve(progress.sections.size());
+    for (int i = 0; i < progress.sections.size(); ++i) {
+        const StructurePlan::SectionProgress &sp = progress.sections.at(i);
+        QVariantMap row;
+        row.insert(QStringLiteral("label"), sp.label);
+        row.insert(QStringLiteral("kind"), sp.kind);
+        row.insert(QStringLiteral("hint"), sp.hint);
+        row.insert(QStringLiteral("targetBars"), sp.targetBars);
+        row.insert(QStringLiteral("filledBars"), sp.filledBars);
+        row.insert(QStringLiteral("excessBars"), sp.excessBars);
+        row.insert(QStringLiteral("state"), sp.state);
+        row.insert(QStringLiteral("startLine"), sp.startLine);
+        row.insert(QStringLiteral("endLine"), sp.endLine);
+        row.insert(QStringLiteral("active"), i == progress.activeSection);
+        next.append(row);
+    }
+    const bool mapChanged = !songMapsEqual(m_songMap, next);
+    const bool activeChanged = m_activeSectionIndex != progress.activeSection;
+    if (mapChanged || activeChanged) {
+        m_songMap = next;
+        m_activeSectionIndex = progress.activeSection;
+        emit songMapChanged();
+    }
+}
+
+bool Backend::loadPlan(const QString &path) {
+    clearError();
+    const StructurePlan::ParseResult parsed = StructurePlan::parseFile(path);
+    if (!parsed.ok) {
+        setError(tr("Invalid plan %1: %2").arg(QFileInfo(path).fileName(), parsed.error.message));
+        return false;
+    }
+    replacePlan(parsed.plan, QFileInfo(path).absoluteFilePath());
+    rebuildSongMap();
+    return true;
+}
+
+void Backend::requestLoadPlan() {
+    clearError();
+    m_pickerForPlan = true;
+    m_picker->openFile(tr("Open structure plan"), currentDirectory());
+}
+
+void Backend::clearPlan() {
+    clearError();
+    replacePlan(StructurePlan::Plan{}, QString());
+    rebuildSongMap();
+}
+
+int Backend::sectionStartPosition(int index) const {
+    if (index < 0 || index >= m_songMap.size())
+        return -1;
+    const int startLine = m_songMap.at(index).toMap().value(QStringLiteral("startLine")).toInt();
+    if (startLine < 0)
+        return -1;
+    if (m_doc) {
+        const QTextBlock block = m_doc->findBlockByNumber(startLine);
+        return block.isValid() ? block.position() : -1;
+    }
+    const QString text = currentRawText();
+    if (startLine == 0)
+        return 0;
+    int line = 0;
+    int offset = 0;
+    while (line < startLine) {
+        const int newline = text.indexOf(QLatin1Char('\n'), offset);
+        if (newline < 0)
+            return -1;
+        offset = newline + 1;
+        ++line;
+    }
+    return offset;
 }
 
 void Backend::onDocumentEdited() {
@@ -242,6 +395,7 @@ void Backend::updateCursorPosition(int position) {
         m_cursorColumn = lastNl < 0 ? clamped : (clamped - lastNl - 1);
     }
     refreshActiveLineTelemetry();
+    rebuildSongMap();
     emit cursorChanged();
 }
 
@@ -428,6 +582,7 @@ void Backend::runAnalysis() {
         m_highlighter->setAnalysis(m_analysis);
     rebuildMetricsAndFamilies();
     refreshActiveLineTelemetry();
+    rebuildSongMap();
     emit analysisChanged();
     emit cursorChanged();
 }

@@ -4,19 +4,23 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QProcess>
 #include <QQmlApplicationEngine>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QTextDocument>
 #include <QtTest>
 
 #include "backend.h"
 #include "filepicker.h"
 #include "gutteritem.h"
 #include "phonetics.h"
+#include "structureplan.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -160,9 +164,11 @@ public:
     QString nextSavePath;
     int openCalls = 0;
     int saveCalls = 0;
+    QString lastOpenTitle;
 
-    void openFile(const QString &, const QString &) override {
+    void openFile(const QString &title, const QString &) override {
         ++openCalls;
+        lastOpenTitle = title;
         if (!nextOpenPath.isEmpty())
             emit openChosen(nextOpenPath);
         else
@@ -175,6 +181,78 @@ public:
         else
             emit cancelled();
     }
+};
+
+struct CliResult {
+    bool started = false;
+    int exitCode = -1;
+    QString out;
+    QString err;
+};
+
+CliResult runBars(const QStringList &arguments) {
+    QProcess process;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.remove(QStringLiteral("DISPLAY"));
+    env.remove(QStringLiteral("WAYLAND_DISPLAY"));
+    env.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("offscreen"));
+    process.setProcessEnvironment(env);
+    process.start(QCoreApplication::applicationDirPath() + QStringLiteral("/bars"), arguments);
+    CliResult result;
+    if (!process.waitForStarted(5000))
+        return result;
+    result.started = true;
+    process.waitForFinished(10000);
+    result.exitCode = process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
+    result.out = QString::fromUtf8(process.readAllStandardOutput());
+    result.err = QString::fromUtf8(process.readAllStandardError());
+    return result;
+}
+
+QByteArray canonicalPlan() {
+    return QByteArrayLiteral(R"({
+  "schema": "bars.structure-plan/v1",
+  "title": "Fita na Moqueta",
+  "bpm": 125,
+  "sections": [
+    { "label": "Intro", "kind": "intro", "bars": 4 },
+    { "label": "Verso 1", "kind": "verse", "bars": 8, "hint": "Entrar seco no 808, sem ad-lib" },
+    { "label": "Refrão", "kind": "chorus", "bars": 8 },
+    { "label": "Verso 2", "kind": "verse", "bars": 8 },
+    { "label": "Ponte", "kind": "bridge", "bars": 4 },
+    { "label": "Outro", "kind": "outro", "bars": 2 }
+  ]
+})");
+}
+
+StructurePlan::Plan planWith(std::initializer_list<StructurePlan::Section> sections) {
+    StructurePlan::Plan plan;
+    plan.title = QStringLiteral("Teste");
+    plan.sections = QVector<StructurePlan::Section>(sections);
+    return plan;
+}
+
+class TextDocFixture {
+public:
+    TextDocFixture() : m_component(&m_engine) {
+        m_component.setData("import QtQuick\nTextEdit { width: 100; height: 100 }", QUrl());
+        m_edit = qobject_cast<QQuickItem *>(m_component.create());
+        if (m_edit)
+            m_quickDoc = m_edit->findChild<QQuickTextDocument *>();
+        if (!m_quickDoc && m_edit)
+            m_quickDoc = m_edit->property("textDocument").value<QQuickTextDocument *>();
+    }
+    ~TextDocFixture() { delete m_edit; }
+
+    bool isValid() const { return m_quickDoc && m_quickDoc->textDocument(); }
+    QQuickTextDocument *quickDocument() const { return m_quickDoc; }
+    QTextDocument *document() const { return m_quickDoc ? m_quickDoc->textDocument() : nullptr; }
+
+private:
+    QQmlEngine m_engine;
+    QQmlComponent m_component;
+    QQuickItem *m_edit = nullptr;
+    QQuickTextDocument *m_quickDoc = nullptr;
 };
 
 } // namespace
@@ -520,6 +598,899 @@ private slots:
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+    }
+
+    void structurePlanParsesCanonicalExample() {
+        const auto result = StructurePlan::parseJson(canonicalPlan());
+        QVERIFY2(result.ok, qPrintable(result.error.code + ": " + result.error.message));
+        QVERIFY(result.error.code.isEmpty());
+        QVERIFY(result.error.fieldPath.isEmpty());
+        QVERIFY(result.error.message.isEmpty());
+        QCOMPARE(result.plan.title, QStringLiteral("Fita na Moqueta"));
+        QCOMPARE(result.plan.bpm, 125);
+        QCOMPARE(result.plan.sections.size(), 6);
+        QCOMPARE(result.plan.sections.at(0).label, QStringLiteral("Intro"));
+        QCOMPARE(result.plan.sections.at(0).kind, StructurePlan::Kind::Intro);
+        QCOMPARE(result.plan.sections.at(0).bars, 4);
+        QCOMPARE(result.plan.sections.at(0).hint, QString());
+        QCOMPARE(result.plan.sections.at(1).kind, StructurePlan::Kind::Verse);
+        QCOMPARE(result.plan.sections.at(1).hint, QStringLiteral("Entrar seco no 808, sem ad-lib"));
+        QCOMPARE(result.plan.sections.at(2).kind, StructurePlan::Kind::Chorus);
+        QCOMPARE(result.plan.sections.at(4).kind, StructurePlan::Kind::Bridge);
+        QCOMPARE(result.plan.sections.at(5).kind, StructurePlan::Kind::Outro);
+
+        // Absent bpm is stored as 0 and 0 bars is accepted as the divider.
+        const auto noBpm = StructurePlan::parseJson(
+            R"({"schema":"bars.structure-plan/v1","title":"Sem BPM","sections":[{"label":"Divisor","kind":"interlude","bars":0}]})");
+        QVERIFY2(noBpm.ok, qPrintable(noBpm.error.message));
+        QCOMPARE(noBpm.plan.bpm, 0);
+        QCOMPARE(noBpm.plan.sections.at(0).kind, StructurePlan::Kind::Interlude);
+        QCOMPARE(noBpm.plan.sections.at(0).bars, 0);
+        QCOMPARE(noBpm.plan.sections.at(0).hint, QString());
+
+        // Integer-valued doubles are integers; 8.0 is accepted.
+        const auto integralDouble = StructurePlan::parseJson(
+            R"({"schema":"bars.structure-plan/v1","title":"Double","bpm":120.0,"sections":[{"label":"A","kind":"verse","bars":8.0}]})");
+        QVERIFY2(integralDouble.ok, qPrintable(integralDouble.error.message));
+        QCOMPARE(integralDouble.plan.bpm, 120);
+        QCOMPARE(integralDouble.plan.sections.at(0).bars, 8);
+
+        // Kind name helpers round-trip every allowed kind.
+        for (const char *name : {"intro", "verse", "chorus", "bridge", "interlude", "outro"}) {
+            StructurePlan::Kind kind;
+            QVERIFY(StructurePlan::kindFromName(QString::fromLatin1(name), &kind));
+            QCOMPARE(StructurePlan::kindName(kind), QString::fromLatin1(name));
+        }
+        StructurePlan::Kind unused;
+        QVERIFY(!StructurePlan::kindFromName(QStringLiteral("refrao"), &unused));
+    }
+
+    void structurePlanReportsMissingAndUnknownFields() {
+        auto expectError = [](const QByteArray &json, const QString &code, const QString &path, const QString &message) {
+            const auto result = StructurePlan::parseJson(json);
+            QVERIFY2(!result.ok, "Expected parse failure");
+            QCOMPARE(result.error.code, code);
+            QCOMPARE(result.error.fieldPath, path);
+            QCOMPARE(result.error.message, message);
+        };
+
+        expectError(R"({"title":"T","sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "missing_field", "$.schema", "$.schema: required field is missing");
+        expectError(R"({"schema":"bars.structure-plan/v1","sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "missing_field", "$.title", "$.title: required field is missing");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T"})",
+                    "missing_field", "$.sections", "$.sections: required field is missing");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","sections":[{"label":"A","kind":"verse"}]})",
+                    "missing_field", "$.sections[0].bars", "$.sections[0].bars: required field is missing");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","sections":[{"kind":"verse","bars":2}]})",
+                    "missing_field", "$.sections[0].label", "$.sections[0].label: required field is missing");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","sections":[{"label":"A","bars":2}]})",
+                    "missing_field", "$.sections[0].kind", "$.sections[0].kind: required field is missing");
+
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","z":1,"sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "unknown_field", "$.z", "$.z: unknown field");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","sections":[{"label":"A","kind":"verse","bars":2,"color":"#fff"}]})",
+                    "unknown_field", "$.sections[0].color", "$.sections[0].color: unknown field");
+        // Unknown keys win over missing required fields, and keys are reported alphabetically.
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","sections":[{"z":1,"label":"A"}]})",
+                    "unknown_field", "$.sections[0].z", "$.sections[0].z: unknown field");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","sections":[{"label":"A","kind":"verse","bars":2,"zeta":1,"alpha":2}]})",
+                    "unknown_field", "$.sections[0].alpha", "$.sections[0].alpha: unknown field");
+    }
+
+    void structurePlanRejectsInvalidTypesAndValues() {
+        auto expectError = [](const QByteArray &json, const QString &code, const QString &path, const QString &message) {
+            const auto result = StructurePlan::parseJson(json);
+            QVERIFY2(!result.ok, "Expected parse failure");
+            QCOMPARE(result.error.code, code);
+            QCOMPARE(result.error.fieldPath, path);
+            QCOMPARE(result.error.message, message);
+        };
+        const QByteArray head = R"({"schema":"bars.structure-plan/v1","title":"T","sections":[)";
+        const QByteArray tail = R"(]})";
+
+        expectError("[]", "invalid_type", "$", "$: must be an object");
+        expectError(R"({"schema":"bars.structure-plan/v2","title":"T","sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "invalid_value", "$.schema",
+                    "$.schema: unsupported schema, expected bars.structure-plan/v1");
+        expectError(R"({"schema":7,"title":"T","sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "invalid_type", "$.schema", "$.schema: must be a string");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":7,"sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "invalid_type", "$.title", "$.title: must be a string");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","sections":{}})",
+                    "invalid_type", "$.sections", "$.sections: must be an array");
+        expectError(head + "\"x\"" + tail, "invalid_type", "$.sections[0]", "$.sections[0]: must be an object");
+        expectError(head + R"({"label":"A","kind":"refrao","bars":2})" + tail,
+                    "invalid_value", "$.sections[0].kind",
+                    "$.sections[0].kind: must be one of: intro, verse, chorus, bridge, interlude, outro");
+        expectError(head + R"({"label":"A","kind":3,"bars":2})" + tail,
+                    "invalid_type", "$.sections[0].kind", "$.sections[0].kind: must be a string");
+        expectError(head + R"({"label":"A","kind":"verse","bars":"8"})" + tail,
+                    "invalid_type", "$.sections[0].bars", "$.sections[0].bars: must be an integer");
+        expectError(head + R"({"label":"A","kind":"verse","bars":8.5})" + tail,
+                    "invalid_type", "$.sections[0].bars", "$.sections[0].bars: must be an integer");
+        expectError(head + R"({"label":"A","kind":"verse","bars":2,"hint":5})" + tail,
+                    "invalid_type", "$.sections[0].hint", "$.sections[0].hint: must be a string");
+        expectError(head + R"({"label":"   ","kind":"verse","bars":2})" + tail,
+                    "empty_value", "$.sections[0].label", "$.sections[0].label: must not be blank");
+        expectError(head + R"({"label":"","kind":"verse","bars":2})" + tail,
+                    "empty_value", "$.sections[0].label", "$.sections[0].label: must not be blank");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"   ","sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "empty_value", "$.title", "$.title: must not be blank");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","bpm":"120","sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "invalid_type", "$.bpm", "$.bpm: must be an integer");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","bpm":120.5,"sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "invalid_type", "$.bpm", "$.bpm: must be an integer");
+    }
+
+    void structurePlanEnforcesCountsAndRanges() {
+        auto expectError = [](const QByteArray &json, const QString &code, const QString &path, const QString &message) {
+            const auto result = StructurePlan::parseJson(json);
+            QVERIFY2(!result.ok, "Expected parse failure");
+            QCOMPARE(result.error.code, code);
+            QCOMPARE(result.error.fieldPath, path);
+            QCOMPARE(result.error.message, message);
+        };
+        const QString longLabel(81, QChar('a'));
+        const QString longTitle(121, QChar('a'));
+        const QString longHint(201, QChar('a'));
+
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","sections":[]})",
+                    "out_of_range", "$.sections", "$.sections: must have between 1 and 32 sections");
+        QByteArray tooMany = R"({"schema":"bars.structure-plan/v1","title":"T","sections":[)";
+        for (int i = 0; i < 33; ++i) {
+            if (i) tooMany += ',';
+            tooMany += R"({"label":"A","kind":"verse","bars":1})";
+        }
+        tooMany += "]}";
+        expectError(tooMany, "out_of_range", "$.sections", "$.sections: must have between 1 and 32 sections");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","bpm":300,"sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "out_of_range", "$.bpm", "$.bpm: must be between 60 and 220");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","bpm":59,"sections":[{"label":"A","kind":"verse","bars":2}]})",
+                    "out_of_range", "$.bpm", "$.bpm: must be between 60 and 220");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","sections":[{"label":"A","kind":"verse","bars":65}]})",
+                    "out_of_range", "$.sections[0].bars", "$.sections[0].bars: must be between 0 and 64");
+        expectError(R"({"schema":"bars.structure-plan/v1","title":"T","sections":[{"label":"A","kind":"verse","bars":-1}]})",
+                    "out_of_range", "$.sections[0].bars", "$.sections[0].bars: must be between 0 and 64");
+        expectError("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"T\",\"sections\":[{\"label\":\"" +
+                        longLabel.toUtf8() + "\",\"kind\":\"verse\",\"bars\":2}]}",
+                    "out_of_range", "$.sections[0].label", "$.sections[0].label: must be at most 80 characters");
+        expectError("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"" + longTitle.toUtf8() +
+                        "\",\"sections\":[{\"label\":\"A\",\"kind\":\"verse\",\"bars\":2}]}",
+                    "out_of_range", "$.title", "$.title: must be at most 120 characters");
+        expectError("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"T\",\"sections\":[{\"label\":\"A\",\"kind\":\"verse\",\"bars\":2,\"hint\":\"" +
+                        longHint.toUtf8() + "\"}]}",
+                    "out_of_range", "$.sections[0].hint", "$.sections[0].hint: must be at most 200 characters");
+
+        // Boundary values are accepted.
+        const QString maxLabel(80, QChar('a'));
+        const QString maxTitle(120, QChar('a'));
+        const QString maxHint(200, QChar('a'));
+        QByteArray boundary = "{\"schema\":\"bars.structure-plan/v1\",\"title\":\"" + maxTitle.toUtf8()
+                              + "\",\"bpm\":220,\"sections\":[";
+        for (int i = 0; i < 32; ++i) {
+            if (i) boundary += ',';
+            boundary += "{\"label\":\"" + maxLabel.toUtf8() + "\",\"kind\":\"verse\",\"bars\":64,\"hint\":\""
+                        + maxHint.toUtf8() + "\"}";
+        }
+        boundary += "]}";
+        const auto ok = StructurePlan::parseJson(boundary);
+        QVERIFY2(ok.ok, qPrintable(ok.error.message));
+        QCOMPARE(ok.plan.sections.size(), 32);
+        const auto minBpm = StructurePlan::parseJson(
+            R"({"schema":"bars.structure-plan/v1","title":"T","bpm":60,"sections":[{"label":"A","kind":"verse","bars":0}]})");
+        QVERIFY(minBpm.ok);
+    }
+
+    void structurePlanReportsMalformedJsonAndFiles() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        auto expectError = [](const QByteArray &json, const QString &code, const QString &path, const QString &message) {
+            const auto result = StructurePlan::parseJson(json);
+            QVERIFY2(!result.ok, "Expected parse failure");
+            QCOMPARE(result.error.code, code);
+            QCOMPARE(result.error.fieldPath, path);
+            QCOMPARE(result.error.message, message);
+        };
+        expectError("{", "invalid_json", "$", "invalid JSON at line 1, column 2");
+        expectError("{\n  \"schema\": \n", "invalid_json", "$",
+                    QStringLiteral("invalid JSON at line 3, column 1"));
+
+        const QString missing = dir.filePath(QStringLiteral("nope.bars.json"));
+        const auto missingResult = StructurePlan::parseFile(missing);
+        QVERIFY(!missingResult.ok);
+        QCOMPARE(missingResult.error.code, QStringLiteral("file_not_found"));
+        QCOMPARE(missingResult.error.fieldPath, QStringLiteral("$"));
+        QCOMPARE(missingResult.error.message, QStringLiteral("plan file not found"));
+
+        const QString canonicalPath = dir.filePath(QStringLiteral("ok.bars.json"));
+        QVERIFY(write(canonicalPath, canonicalPlan()));
+        const auto fileResult = StructurePlan::parseFile(canonicalPath);
+        QVERIFY2(fileResult.ok, qPrintable(fileResult.error.message));
+        QCOMPARE(fileResult.plan.title, QStringLiteral("Fita na Moqueta"));
+
+        const QString unreadablePath = dir.filePath(QStringLiteral("dir.bars.json"));
+        QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("dir.bars.json")));
+        const auto unreadableResult = StructurePlan::parseFile(unreadablePath);
+        QVERIFY(!unreadableResult.ok);
+        QCOMPARE(unreadableResult.error.code, QStringLiteral("file_unreadable"));
+        QCOMPARE(unreadableResult.error.fieldPath, QStringLiteral("$"));
+        QCOMPARE(unreadableResult.error.message, QStringLiteral("plan file cannot be read"));
+
+        const QString bigPath = dir.filePath(QStringLiteral("big.bars.json"));
+        QByteArray big(StructurePlan::kMaxFileBytes + 1, ' ');
+        QVERIFY(write(bigPath, big));
+        const auto bigResult = StructurePlan::parseFile(bigPath);
+        QVERIFY(!bigResult.ok);
+        QCOMPARE(bigResult.error.code, QStringLiteral("file_too_large"));
+        QCOMPARE(bigResult.error.fieldPath, QStringLiteral("$"));
+        QCOMPARE(bigResult.error.message, QStringLiteral("plan file exceeds 64 KiB"));
+    }
+
+    void structurePlanMapsMarkerModeSections() {
+        const auto plan = planWith({
+            {QStringLiteral("Intro"), StructurePlan::Kind::Intro, 2, QString()},
+            {QStringLiteral("Verso"), StructurePlan::Kind::Verse, 2, QString()},
+            {QStringLiteral("Refrão"), StructurePlan::Kind::Chorus, 2, QString()},
+        });
+        const QString text = QStringLiteral(
+            "[Intro]\n"
+            "a letra abre\n"
+            "\n"
+            "fecha a entrada\n"
+            "[Verso]\n"
+            "rima um\n"
+            "[Refrão]\n"
+            "canta um\n"
+            "canta dois\n"
+            "canta três");
+        const auto progress = StructurePlan::computeProgress(plan, text, 2);
+        QCOMPARE(progress.sections.size(), 3);
+        const auto &intro = progress.sections.at(0);
+        QCOMPARE(intro.filledBars, 2);
+        QCOMPARE(intro.excessBars, 0);
+        QCOMPARE(intro.state, QStringLiteral("complete"));
+        QCOMPARE(intro.startLine, 0);
+        QCOMPARE(intro.endLine, 3);
+        const auto &verso = progress.sections.at(1);
+        QCOMPARE(verso.filledBars, 1);
+        QCOMPARE(verso.excessBars, 0);
+        QCOMPARE(verso.state, QStringLiteral("in_progress"));
+        QCOMPARE(verso.startLine, 4);
+        QCOMPARE(verso.endLine, 5);
+        const auto &refrao = progress.sections.at(2);
+        QCOMPARE(refrao.filledBars, 2);
+        QCOMPARE(refrao.excessBars, 1);
+        QCOMPARE(refrao.state, QStringLiteral("complete"));
+        QCOMPARE(refrao.startLine, 6);
+        QCOMPARE(refrao.endLine, 9);
+        QCOMPARE(progress.activeSection, 0);
+        QCOMPARE(StructurePlan::computeProgress(plan, text, 9).activeSection, 2);
+        QCOMPARE(StructurePlan::computeProgress(plan, text, 0).activeSection, 0);
+        QCOMPARE(StructurePlan::computeProgress(plan, text, 4).activeSection, 1);
+        QCOMPARE(StructurePlan::computeProgress(plan, text, 10).activeSection, -1);
+    }
+
+    void structurePlanMarkerMatchingToleratesCaseAccentsWhitespace() {
+        const auto plan = planWith({
+            {QStringLiteral("Intro"), StructurePlan::Kind::Intro, 2, QString()},
+            {QStringLiteral("Verso"), StructurePlan::Kind::Verse, 2, QString()},
+            {QStringLiteral("Refrão"), StructurePlan::Kind::Chorus, 2, QString()},
+        });
+        const QString text = QStringLiteral(
+            "[ intro ]\n"
+            "linha\n"
+            "[Ponte]\n"
+            "nada\n"
+            "[REFRAO]\n"
+            "um\n"
+            "dois\n"
+            "tres");
+        const auto progress = StructurePlan::computeProgress(plan, text, 3);
+        QCOMPARE(progress.sections.at(0).filledBars, 1);
+        QCOMPARE(progress.sections.at(0).state, QStringLiteral("in_progress"));
+        QCOMPARE(progress.sections.at(0).startLine, 0);
+        QCOMPARE(progress.sections.at(0).endLine, 1);
+        QCOMPARE(progress.sections.at(1).startLine, -1);
+        QCOMPARE(progress.sections.at(1).endLine, -1);
+        QCOMPARE(progress.sections.at(1).filledBars, 0);
+        QCOMPARE(progress.sections.at(1).excessBars, 0);
+        QCOMPARE(progress.sections.at(1).state, QStringLiteral("empty"));
+        QCOMPARE(progress.sections.at(2).filledBars, 2);
+        QCOMPARE(progress.sections.at(2).excessBars, 1);
+        QCOMPARE(progress.sections.at(2).state, QStringLiteral("complete"));
+        QCOMPARE(progress.sections.at(2).startLine, 4);
+        QCOMPARE(progress.sections.at(2).endLine, 7);
+        QCOMPARE(progress.activeSection, -1);
+        QCOMPARE(StructurePlan::computeProgress(plan, text, 2).activeSection, -1);
+
+        // Duplicate labels bind in plan order; a third marker stays unmatched.
+        const auto dupPlan = planWith({
+            {QStringLiteral("Refrão"), StructurePlan::Kind::Chorus, 1, QString()},
+            {QStringLiteral("Refrão"), StructurePlan::Kind::Chorus, 1, QString()},
+        });
+        const QString dupText = QStringLiteral(
+            "[Refrão]\n"
+            "um\n"
+            "[refrao]\n"
+            "dois\n"
+            "[REFRÃO]\n"
+            "tres");
+        const auto dup = StructurePlan::computeProgress(dupPlan, dupText, 4);
+        QCOMPARE(dup.sections.at(0).startLine, 0);
+        QCOMPARE(dup.sections.at(0).endLine, 1);
+        QCOMPARE(dup.sections.at(0).filledBars, 1);
+        QCOMPARE(dup.sections.at(1).startLine, 2);
+        QCOMPARE(dup.sections.at(1).endLine, 3);
+        QCOMPARE(dup.sections.at(1).filledBars, 1);
+        QCOMPARE(dup.activeSection, -1);
+        QCOMPARE(StructurePlan::computeProgress(dupPlan, dupText, 3).activeSection, 1);
+    }
+
+    void structurePlanFallsBackToPositionalMapping() {
+        const auto plan = planWith({
+            {QStringLiteral("Intro"), StructurePlan::Kind::Intro, 2, QString()},
+            {QStringLiteral("Verso"), StructurePlan::Kind::Verse, 2, QString()},
+            {QStringLiteral("Refrão"), StructurePlan::Kind::Chorus, 2, QString()},
+        });
+        const QString eight = QStringLiteral("a\nb\nc\nd\ne\nf\ng\nh");
+        const auto p8 = StructurePlan::computeProgress(plan, eight, 0);
+        QCOMPARE(p8.sections.at(0).startLine, 0);
+        QCOMPARE(p8.sections.at(0).endLine, 1);
+        QCOMPARE(p8.sections.at(0).filledBars, 2);
+        QCOMPARE(p8.sections.at(0).state, QStringLiteral("complete"));
+        QCOMPARE(p8.sections.at(1).startLine, 2);
+        QCOMPARE(p8.sections.at(1).endLine, 3);
+        QCOMPARE(p8.sections.at(1).filledBars, 2);
+        QCOMPARE(p8.sections.at(2).startLine, 4);
+        QCOMPARE(p8.sections.at(2).endLine, 7);
+        QCOMPARE(p8.sections.at(2).filledBars, 2);
+        QCOMPARE(p8.sections.at(2).excessBars, 2);
+        QCOMPARE(p8.sections.at(2).state, QStringLiteral("complete"));
+        QCOMPARE(StructurePlan::computeProgress(plan, eight, 6).activeSection, 2);
+
+        const QString three = QStringLiteral("a\nb\nc");
+        const auto p3 = StructurePlan::computeProgress(plan, three, 2);
+        QCOMPARE(p3.sections.at(0).filledBars, 2);
+        QCOMPARE(p3.sections.at(0).state, QStringLiteral("complete"));
+        QCOMPARE(p3.sections.at(1).startLine, 2);
+        QCOMPARE(p3.sections.at(1).endLine, 2);
+        QCOMPARE(p3.sections.at(1).filledBars, 1);
+        QCOMPARE(p3.sections.at(1).state, QStringLiteral("in_progress"));
+        QCOMPARE(p3.sections.at(2).startLine, -1);
+        QCOMPARE(p3.sections.at(2).endLine, -1);
+        QCOMPARE(p3.sections.at(2).filledBars, 0);
+        QCOMPARE(p3.sections.at(2).excessBars, 0);
+        QCOMPARE(p3.sections.at(2).state, QStringLiteral("empty"));
+        QCOMPARE(p3.activeSection, 1);
+
+        // Blank and unmatched-marker lines occupy positional slots but do not fill them.
+        const QString gappy = QStringLiteral("a\n\n[Ponte]\nc\nd\ne");
+        const auto pg = StructurePlan::computeProgress(plan, gappy, 0);
+        QCOMPARE(pg.sections.at(0).startLine, 0);
+        QCOMPARE(pg.sections.at(0).endLine, 1);
+        QCOMPARE(pg.sections.at(0).filledBars, 1);
+        QCOMPARE(pg.sections.at(0).state, QStringLiteral("in_progress"));
+        QCOMPARE(pg.sections.at(1).startLine, 2);
+        QCOMPARE(pg.sections.at(1).endLine, 3);
+        QCOMPARE(pg.sections.at(1).filledBars, 1);
+        QVERIFY(pg.sections.at(1).endLine >= 3);
+        QCOMPARE(pg.sections.at(2).startLine, 4);
+        QCOMPARE(pg.sections.at(2).endLine, 5);
+        QCOMPARE(pg.sections.at(2).filledBars, 2);
+    }
+
+    void structurePlanCountsFilledExcessAndStates() {
+        const auto plan = planWith({
+            {QStringLiteral("Vaia"), StructurePlan::Kind::Intro, 2, QStringLiteral("nota")},
+            {QStringLiteral("Divisor"), StructurePlan::Kind::Interlude, 0, QString()},
+            {QStringLiteral("Fim"), StructurePlan::Kind::Outro, 2, QString()},
+        });
+
+        // Marker mode 0-bar divider counts content as excess but never fills.
+        const QString marked = QStringLiteral(
+            "[Vaia]\n"
+            "um\n"
+            "dois\n"
+            "[Divisor]\n"
+            "   \n"
+            "linha\n"
+            "outra\n"
+            "[Fim]\n"
+            "um");
+        const auto pm = StructurePlan::computeProgress(plan, marked, 0);
+        QCOMPARE(pm.sections.at(0).filledBars, 2);
+        QCOMPARE(pm.sections.at(0).excessBars, 0);
+        QCOMPARE(pm.sections.at(0).state, QStringLiteral("complete"));
+        QCOMPARE(pm.sections.at(0).hint, QStringLiteral("nota"));
+        QCOMPARE(pm.sections.at(1).targetBars, 0);
+        QCOMPARE(pm.sections.at(1).filledBars, 0);
+        QCOMPARE(pm.sections.at(1).excessBars, 2);
+        QCOMPARE(pm.sections.at(1).state, QStringLiteral("no_bars"));
+        QCOMPARE(pm.sections.at(1).startLine, 3);
+        QCOMPARE(pm.sections.at(1).endLine, 6);
+        QCOMPARE(pm.sections.at(2).filledBars, 1);
+        QCOMPARE(pm.sections.at(2).state, QStringLiteral("in_progress"));
+
+        // Empty document: map still exists, every section empty.
+        const auto emptyPlan = planWith({
+            {QStringLiteral("A"), StructurePlan::Kind::Verse, 2, QString()},
+        });
+        const auto pe = StructurePlan::computeProgress(emptyPlan, QString(), 0);
+        QCOMPARE(pe.sections.size(), 1);
+        QCOMPARE(pe.sections.at(0).filledBars, 0);
+        QCOMPARE(pe.sections.at(0).excessBars, 0);
+        QCOMPARE(pe.sections.at(0).state, QStringLiteral("empty"));
+
+        // Positional 0-bar non-last section owns nothing but stays a no_bars divider.
+        const QString positional = QStringLiteral("um\ndois\ntres");
+        const auto pp = StructurePlan::computeProgress(plan, positional, 0);
+        QCOMPARE(pp.sections.at(0).filledBars, 2);
+        QCOMPARE(pp.sections.at(1).startLine, 2);
+        QCOMPARE(pp.sections.at(1).state, QStringLiteral("no_bars"));
+        QCOMPARE(pp.sections.at(1).filledBars, 0);
+        QCOMPARE(pp.sections.at(1).excessBars, 0);
+        QCOMPARE(pp.sections.at(2).startLine, 2);
+        QCOMPARE(pp.sections.at(2).filledBars, 1);
+        QCOMPARE(pp.sections.at(2).state, QStringLiteral("in_progress"));
+        QCOMPARE(StructurePlan::computeProgress(plan, positional, 2).activeSection, 2);
+    }
+
+    void structurePlanComputesActiveSectionFromCursor() {
+        const auto plan = planWith({
+            {QStringLiteral("A"), StructurePlan::Kind::Intro, 2, QString()},
+            {QStringLiteral("B"), StructurePlan::Kind::Verse, 2, QString()},
+        });
+        const QString marked = QStringLiteral(
+            "antes\n"
+            "[A]\n"
+            "um\n"
+            "\n"
+            "dois\n"
+            "[B]\n"
+            "tres");
+        QCOMPARE(StructurePlan::computeProgress(plan, marked, 0).activeSection, -1);
+        QCOMPARE(StructurePlan::computeProgress(plan, marked, 1).activeSection, 0);
+        QCOMPARE(StructurePlan::computeProgress(plan, marked, 3).activeSection, 0);
+        QCOMPARE(StructurePlan::computeProgress(plan, marked, 4).activeSection, 0);
+        QCOMPARE(StructurePlan::computeProgress(plan, marked, 5).activeSection, 1);
+        QCOMPARE(StructurePlan::computeProgress(plan, marked, 6).activeSection, 1);
+        QCOMPARE(StructurePlan::computeProgress(plan, marked, 7).activeSection, -1);
+        QCOMPARE(StructurePlan::computeProgress(plan, marked, -5).activeSection, -1);
+
+        const QString positional = QStringLiteral("a\nb\n\nc");
+        const auto pos = StructurePlan::computeProgress(plan, positional, 0);
+        QCOMPARE(pos.sections.at(0).startLine, 0);
+        QCOMPARE(pos.sections.at(0).endLine, 1);
+        QCOMPARE(pos.sections.at(1).startLine, 2);
+        QCOMPARE(pos.sections.at(1).endLine, 3);
+        QCOMPARE(StructurePlan::computeProgress(plan, positional, 2).activeSection, 1);
+        QCOMPARE(StructurePlan::computeProgress(plan, positional, 3).activeSection, 1);
+    }
+
+    void backendLoadsPlanAndRecomputesSongMapOnEdits() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("letra.txt"));
+        QVERIFY(write(lyricsPath, "linha um\nlinha dois\nlinha tres\nlinha quatro\n"));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        const QString planPath = dir.filePath(QStringLiteral("plano.bars.json"));
+        QVERIFY(write(planPath, R"({"schema":"bars.structure-plan/v1","title":"Plano","bpm":128,
+            "sections":[{"label":"Verso","kind":"verse","bars":2,"hint":"seco"},
+                        {"label":"Refrão","kind":"chorus","bars":2}]})"));
+        QSignalSpy planSpy(&backend, &Backend::planChanged);
+        QSignalSpy mapSpy(&backend, &Backend::songMapChanged);
+        QVERIFY(backend.loadPlan(planPath));
+        QVERIFY(backend.hasPlan());
+        QCOMPARE(backend.planPath(), QFileInfo(planPath).absoluteFilePath());
+        QCOMPARE(backend.planTitle(), QStringLiteral("Plano"));
+        QCOMPARE(planSpy.count(), 1);
+        QVERIFY(mapSpy.count() >= 1);
+
+        QVariantList map = backend.songMap();
+        QCOMPARE(map.size(), 2);
+        QVariantMap first = map.at(0).toMap();
+        const QStringList expectedKeys = {
+            QStringLiteral("active"), QStringLiteral("endLine"), QStringLiteral("excessBars"),
+            QStringLiteral("filledBars"), QStringLiteral("hint"), QStringLiteral("kind"),
+            QStringLiteral("label"), QStringLiteral("startLine"), QStringLiteral("state"),
+            QStringLiteral("targetBars")};
+        QCOMPARE(first.keys(), expectedKeys);
+        QCOMPARE(first.value("label").toString(), QStringLiteral("Verso"));
+        QCOMPARE(first.value("kind").toString(), QStringLiteral("verse"));
+        QCOMPARE(first.value("hint").toString(), QStringLiteral("seco"));
+        QCOMPARE(first.value("targetBars").toInt(), 2);
+        QCOMPARE(first.value("filledBars").toInt(), 2);
+        QCOMPARE(first.value("excessBars").toInt(), 0);
+        QCOMPARE(first.value("state").toString(), QStringLiteral("complete"));
+        QCOMPARE(first.value("startLine").toInt(), 0);
+        QCOMPARE(first.value("endLine").toInt(), 1);
+        QCOMPARE(first.value("active").toBool(), true);
+        QCOMPARE(backend.activeSectionIndex(), 0);
+        QCOMPARE(map.at(1).toMap().value("state").toString(), QStringLiteral("complete"));
+
+        TextDocFixture textFixture;
+        QVERIFY2(textFixture.isValid(), "Could not create a QML TextEdit document");
+        QTextDocument *textDoc = textFixture.document();
+        textDoc->setPlainText(QStringLiteral("linha um\nlinha dois\nlinha tres\nlinha quatro"));
+        backend.attachDocument(textFixture.quickDocument());
+        QTRY_COMPARE(backend.songMap().at(0).toMap().value("state").toString(), QStringLiteral("complete"));
+
+        textDoc->setPlainText(QStringLiteral("linha um\nlinha dois\nlinha tres"));
+        backend.onDocumentEdited();
+        QTRY_COMPARE(backend.songMap().at(1).toMap().value("filledBars").toInt(), 1);
+        QCOMPARE(backend.songMap().at(1).toMap().value("state").toString(), QStringLiteral("in_progress"));
+
+        // Clearing a line moves the slot back to unfilled.
+        textDoc->setPlainText(QStringLiteral("linha um\n\nlinha tres"));
+        backend.onDocumentEdited();
+        QTRY_COMPARE(backend.songMap().at(0).toMap().value("filledBars").toInt(), 1);
+        QCOMPARE(backend.songMap().at(0).toMap().value("state").toString(), QStringLiteral("in_progress"));
+        QCOMPARE(backend.songMap().at(1).toMap().value("filledBars").toInt(), 1);
+    }
+
+    void backendDiscoversSidecarOnOpenAndClearsOnDocumentChange() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("musica.txt"));
+        QVERIFY(write(lyricsPath, "[Verso]\nlinha um\n[Refrão]\nrefrao um\n"));
+        const QString sidecarPath = lyricsPath + QStringLiteral(".bars.json");
+        QVERIFY(write(sidecarPath, R"({"schema":"bars.structure-plan/v1","title":"Sidecar",
+            "sections":[{"label":"Verso","kind":"verse","bars":2},
+                        {"label":"Refrão","kind":"chorus","bars":2}]})"));
+        QVERIFY(backend.openPath(lyricsPath));
+        QVERIFY(backend.hasPlan());
+        QCOMPARE(backend.planPath(), sidecarPath);
+        QCOMPARE(backend.planTitle(), QStringLiteral("Sidecar"));
+        QCOMPARE(backend.songMap().size(), 2);
+        QCOMPARE(backend.songMap().at(0).toMap().value("filledBars").toInt(), 1);
+        QCOMPARE(backend.songMap().at(1).toMap().value("filledBars").toInt(), 1);
+        QVERIFY(backend.errorMessage().isEmpty());
+
+        // Opening another lyric file with no sidecar clears the plan silently.
+        const QString otherPath = dir.filePath(QStringLiteral("outra.txt"));
+        QVERIFY(write(otherPath, "sem plano\n"));
+        QVERIFY(backend.openPath(otherPath));
+        QVERIFY(!backend.hasPlan());
+        QCOMPARE(backend.planPath(), QString());
+        QCOMPARE(backend.planTitle(), QString());
+        QVERIFY(backend.songMap().isEmpty());
+        QCOMPARE(backend.activeSectionIndex(), -1);
+        QVERIFY(backend.errorMessage().isEmpty());
+
+        // A new document also clears any loaded plan.
+        QVERIFY(backend.openPath(lyricsPath));
+        QVERIFY(backend.hasPlan());
+        backend.newDocument();
+        QVERIFY(!backend.hasPlan());
+        QCOMPARE(backend.planPath(), QString());
+        QVERIFY(backend.songMap().isEmpty());
+        QCOMPARE(backend.filePath(), QString());
+    }
+
+    void backendExplicitLoadTakesPrecedenceAndClearHidesPlan() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("musica.txt"));
+        QVERIFY(write(lyricsPath, "[Um]\num\n"));
+        QVERIFY(write(lyricsPath + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"Do Lado","sections":[{"label":"Um","kind":"verse","bars":2}]})"));
+        const QString explicitPath = dir.filePath(QStringLiteral("outro.bars.json"));
+        QVERIFY(write(explicitPath, R"({"schema":"bars.structure-plan/v1","title":"Explícito","sections":[{"label":"Um","kind":"verse","bars":1},{"label":"Dois","kind":"chorus","bars":4}]})"));
+        QVERIFY(backend.openPath(lyricsPath));
+        QCOMPARE(backend.planTitle(), QStringLiteral("Do Lado"));
+
+        // Picker load routes to loadPlan and replaces the sidecar plan without touching the file path.
+        picker.nextOpenPath = explicitPath;
+        backend.requestLoadPlan();
+        QCOMPARE(picker.openCalls, 1);
+        QCOMPARE(picker.lastOpenTitle, QStringLiteral("Open structure plan"));
+        QVERIFY(backend.hasPlan());
+        QCOMPARE(backend.planTitle(), QStringLiteral("Explícito"));
+        QCOMPARE(backend.planPath(), QFileInfo(explicitPath).absoluteFilePath());
+        QCOMPARE(backend.filePath(), QFileInfo(lyricsPath).absoluteFilePath());
+        QCOMPARE(backend.songMap().size(), 2);
+
+        // The picker flag resets: a later open goes back to opening lyrics.
+        const QString otherLyrics = dir.filePath(QStringLiteral("outra.txt"));
+        QVERIFY(write(otherLyrics, "outra\n"));
+        picker.nextOpenPath = otherLyrics;
+        backend.requestOpen();
+        QCOMPARE(picker.openCalls, 2);
+        QCOMPARE(backend.filePath(), QFileInfo(otherLyrics).absoluteFilePath());
+
+        // Explicit load replaces the active plan again, then clearPlan hides it without deleting files.
+        QVERIFY(backend.loadPlan(explicitPath));
+        QCOMPARE(backend.planTitle(), QStringLiteral("Explícito"));
+        backend.clearPlan();
+        QVERIFY(!backend.hasPlan());
+        QCOMPARE(backend.planPath(), QString());
+        QCOMPARE(backend.planTitle(), QString());
+        QVERIFY(backend.songMap().isEmpty());
+        QCOMPARE(backend.activeSectionIndex(), -1);
+        QVERIFY(QFileInfo::exists(explicitPath));
+        QVERIFY(QFileInfo::exists(lyricsPath + QStringLiteral(".bars.json")));
+    }
+
+    void backendKeepsPreviousPlanOnInvalidLoad() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("letra.txt"));
+        QVERIFY(write(lyricsPath, "um\ndois\ntres\nquatro\n"));
+        const QString goodPath = dir.filePath(QStringLiteral("bom.bars.json"));
+        QVERIFY(write(goodPath, R"({"schema":"bars.structure-plan/v1","title":"Bom","sections":[{"label":"Verso","kind":"verse","bars":2}]})"));
+        const QString badPath = dir.filePath(QStringLiteral("ruim.bars.json"));
+        QVERIFY(write(badPath, R"({"schema":"bars.structure-plan/v1","title":"Ruim","sections":[{"label":"Verso","kind":"verse"}]})"));
+        QVERIFY(backend.openPath(lyricsPath));
+        QVERIFY(backend.loadPlan(goodPath));
+        const QVariantList beforeMap = backend.songMap();
+
+        QVERIFY(!backend.loadPlan(badPath));
+        QVERIFY(backend.hasPlan());
+        QCOMPARE(backend.planPath(), QFileInfo(goodPath).absoluteFilePath());
+        QCOMPARE(backend.planTitle(), QStringLiteral("Bom"));
+        QCOMPARE(backend.songMap(), beforeMap);
+        QVERIFY(backend.errorMessage().contains(QStringLiteral("ruim.bars.json")));
+        QVERIFY(backend.errorMessage().contains(QStringLiteral("$.sections[0].bars")));
+
+        // Invalid sidecar on open leaves the lyrics loaded, empty plan and an error.
+        const QString brokenLyrics = dir.filePath(QStringLiteral("quebrada.txt"));
+        QVERIFY(write(brokenLyrics, "linha nova\n"));
+        QVERIFY(write(brokenLyrics + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"X","sections":[{"label":"A","kind":"verse","bars":99}]})"));
+        QVERIFY(backend.openPath(brokenLyrics));
+        QCOMPARE(backend.filePath(), QFileInfo(brokenLyrics).absoluteFilePath());
+        QCOMPARE(backend.loadedText(), QStringLiteral("linha nova\n"));
+        QVERIFY(!backend.hasPlan());
+        QVERIFY(backend.songMap().isEmpty());
+        QVERIFY(backend.errorMessage().contains(QStringLiteral("quebrada.txt.bars.json"))
+                || backend.errorMessage().contains(QStringLiteral("quebrada.txt")));
+        QVERIFY(backend.errorMessage().contains(QStringLiteral("$.sections[0].bars")));
+        QVERIFY(backend.errorMessage().contains(QStringLiteral("between 0 and 64")));
+    }
+
+    void backendPlanDoesNotTouchDocumentOrDirtyState() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("letra.txt"));
+        QVERIFY(write(lyricsPath, "base\n"));
+        QVERIFY(backend.openPath(lyricsPath));
+        TextDocFixture textFixture;
+        QVERIFY2(textFixture.isValid(), "Could not create a QML TextEdit document");
+        QTextDocument *textDoc = textFixture.document();
+        textDoc->setPlainText(QStringLiteral("base\neditada\n"));
+        backend.attachDocument(textFixture.quickDocument());
+        backend.onDocumentEdited();
+        QVERIFY(backend.dirty());
+        const QString fileBefore = backend.filePath();
+        const int bpmBefore = backend.bpm();
+        const bool metronomeBefore = backend.metronomeRunning();
+        const QString loadedBefore = backend.loadedText();
+
+        const QString planPath = dir.filePath(QStringLiteral("plano.bars.json"));
+        QVERIFY(write(planPath, R"({"schema":"bars.structure-plan/v1","title":"Plano","bpm":200,
+            "sections":[{"label":"Verso","kind":"verse","bars":2}]})"));
+        const QString badPath = dir.filePath(QStringLiteral("bad.bars.json"));
+        QVERIFY(write(badPath, "{"));
+
+        QSignalSpy dirtySpy(&backend, &Backend::dirtyChanged);
+        QSignalSpy fileSpy(&backend, &Backend::fileChanged);
+        QSignalSpy reloadSpy(&backend, &Backend::documentReloaded);
+        QVERIFY(backend.loadPlan(planPath));
+        QVERIFY(backend.loadPlan(badPath) == false);
+        QVERIFY(backend.loadPlan(planPath));
+        backend.clearPlan();
+        backend.requestLoadPlan();
+        QCOMPARE(backend.dirty(), true);
+        QCOMPARE(backend.filePath(), fileBefore);
+        QCOMPARE(backend.bpm(), bpmBefore);
+        QCOMPARE(backend.metronomeRunning(), metronomeBefore);
+        QCOMPARE(backend.loadedText(), loadedBefore);
+        QCOMPARE(textDoc->toPlainText(), QStringLiteral("base\neditada\n"));
+        QCOMPARE(dirtySpy.count(), 0);
+        QCOMPARE(fileSpy.count(), 0);
+        QCOMPARE(reloadSpy.count(), 0);
+    }
+
+    void backendSectionStartPositionAndActiveTracking() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString content = QStringLiteral("cabecalho\n[Verso]\nlinha um\nlinha dois\n[Refrão]\nlinha tres");
+        const QString lyricsPath = dir.filePath(QStringLiteral("mapa.txt"));
+        QVERIFY(write(lyricsPath, content.toUtf8()));
+        const QString planPath = dir.filePath(QStringLiteral("mapa.bars.json"));
+        QVERIFY(write(planPath, R"({"schema":"bars.structure-plan/v1","title":"Mapa",
+            "sections":[{"label":"Verso","kind":"verse","bars":2},
+                        {"label":"Refrão","kind":"chorus","bars":2},
+                        {"label":"Ponte","kind":"bridge","bars":2}]})"));
+        QVERIFY(backend.openPath(lyricsPath));
+        QVERIFY(backend.loadPlan(planPath));
+
+        // Without an attached document, positions are raw-text offsets.
+        QCOMPARE(backend.sectionStartPosition(0), content.indexOf(QStringLiteral("[Verso]")));
+        QCOMPARE(backend.sectionStartPosition(1), content.indexOf(QStringLiteral("[Refrão]")));
+        QCOMPARE(backend.sectionStartPosition(2), -1);
+        QCOMPARE(backend.sectionStartPosition(-1), -1);
+        QCOMPARE(backend.sectionStartPosition(99), -1);
+
+        TextDocFixture textFixture;
+        QVERIFY2(textFixture.isValid(), "Could not create a QML TextEdit document");
+        textFixture.document()->setPlainText(content);
+        backend.attachDocument(textFixture.quickDocument());
+        QCOMPARE(backend.sectionStartPosition(0), content.indexOf(QStringLiteral("[Verso]")));
+        QCOMPARE(backend.sectionStartPosition(1), content.indexOf(QStringLiteral("[Refrão]")));
+
+        QSignalSpy mapSpy(&backend, &Backend::songMapChanged);
+        QCOMPARE(backend.activeSectionIndex(), -1);
+        backend.updateCursorPosition(content.indexOf(QStringLiteral("[Verso]")));
+        QCOMPARE(backend.activeSectionIndex(), 0);
+        QCOMPARE(backend.songMap().at(0).toMap().value("active").toBool(), true);
+        backend.updateCursorPosition(content.indexOf(QStringLiteral("linha dois")));
+        QCOMPARE(backend.activeSectionIndex(), 0);
+        backend.updateCursorPosition(content.indexOf(QStringLiteral("[Refrão]")));
+        QCOMPARE(backend.activeSectionIndex(), 1);
+        QCOMPARE(backend.songMap().at(0).toMap().value("active").toBool(), false);
+        QCOMPARE(backend.songMap().at(1).toMap().value("active").toBool(), true);
+        QVERIFY(mapSpy.count() >= 2);
+        backend.updateCursorPosition(content.indexOf(QStringLiteral("linha tres")));
+        QCOMPARE(backend.activeSectionIndex(), 1);
+        // A line mapped to no section has no active section.
+        backend.updateCursorPosition(0);
+        QCOMPARE(backend.activeSectionIndex(), -1);
+        QCOMPARE(backend.songMap().at(1).toMap().value("active").toBool(), false);
+    }
+
+    void cliPlanValidateAcceptsValidPlan() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString okPath = dir.filePath(QStringLiteral("ok.bars.json"));
+        QVERIFY(write(okPath, canonicalPlan()));
+
+        const auto plain = runBars({QStringLiteral("plan-validate"), okPath});
+        QVERIFY2(plain.started, "bars binary did not start");
+        QCOMPARE(plain.exitCode, 0);
+        QCOMPARE(plain.out, QStringLiteral("OK: Fita na Moqueta (6 sections)\n"));
+        QCOMPARE(plain.err, QString());
+
+        for (const QStringList &args : {QStringList{"plan-validate", okPath, "--json"},
+                                        QStringList{"plan-validate", "--json", okPath}}) {
+            const auto json = runBars(args);
+            QVERIFY(json.started);
+            QCOMPARE(json.exitCode, 0);
+            QCOMPARE(json.err, QString());
+            QCOMPARE(json.out.count('\n'), 1);
+            QJsonParseError err{};
+            const QJsonObject obj = QJsonDocument::fromJson(json.out.toUtf8(), &err).object();
+            QCOMPARE(err.error, QJsonParseError::NoError);
+            QCOMPARE(obj.value("ok").toBool(), true);
+            QCOMPARE(obj.value("title").toString(), QStringLiteral("Fita na Moqueta"));
+            QCOMPARE(obj.value("bpm").toInt(), 125);
+            QCOMPARE(obj.value("sections").toInt(), 6);
+        }
+
+        const QString noBpmPath = dir.filePath(QStringLiteral("nobpm.bars.json"));
+        QVERIFY(write(noBpmPath, R"({"schema":"bars.structure-plan/v1","title":"Sem BPM","sections":[{"label":"A","kind":"verse","bars":2}]})"));
+        const auto noBpm = runBars({QStringLiteral("plan-validate"), noBpmPath, QStringLiteral("--json")});
+        QCOMPARE(noBpm.exitCode, 0);
+        const QJsonObject noBpmObj = QJsonDocument::fromJson(noBpm.out.toUtf8()).object();
+        QVERIFY(noBpmObj.value("bpm").isNull());
+        QCOMPARE(noBpmObj.value("sections").toInt(), 1);
+    }
+
+    void cliPlanValidateRejectsInvalidPlan() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString badPath = dir.filePath(QStringLiteral("bad.bars.json"));
+        QVERIFY(write(badPath, R"({"schema":"bars.structure-plan/v1","title":"Ruim","sections":[{"label":"Verso","kind":"verse"}]})"));
+
+        const auto plain = runBars({QStringLiteral("plan-validate"), badPath});
+        QVERIFY(plain.started);
+        QCOMPARE(plain.exitCode, 1);
+        QCOMPARE(plain.out, QString());
+        QCOMPARE(plain.err, QStringLiteral("error: %1: $.sections[0].bars: required field is missing\n").arg(badPath));
+
+        const auto json = runBars({QStringLiteral("plan-validate"), QStringLiteral("--json"), badPath});
+        QVERIFY(json.started);
+        QCOMPARE(json.exitCode, 1);
+        QCOMPARE(json.err, QString());
+        QCOMPARE(json.out.count('\n'), 1);
+        const QJsonObject obj = QJsonDocument::fromJson(json.out.toUtf8()).object();
+        QCOMPARE(obj.value("ok").toBool(), false);
+        QCOMPARE(obj.value("code").toString(), QStringLiteral("missing_field"));
+        QCOMPARE(obj.value("path").toString(), QStringLiteral("$.sections[0].bars"));
+        QCOMPARE(obj.value("message").toString(), QStringLiteral("$.sections[0].bars: required field is missing"));
+
+        const QString missingPath = dir.filePath(QStringLiteral("missing.bars.json"));
+        const auto missing = runBars({QStringLiteral("plan-validate"), missingPath, QStringLiteral("--json")});
+        QCOMPARE(missing.exitCode, 1);
+        QCOMPARE(missing.err, QString());
+        const QJsonObject missingObj = QJsonDocument::fromJson(missing.out.toUtf8()).object();
+        QCOMPARE(missingObj.value("code").toString(), QStringLiteral("file_not_found"));
+        QCOMPARE(missingObj.value("path").toString(), QStringLiteral("$"));
+        QCOMPARE(missingObj.value("message").toString(), QStringLiteral("plan file not found"));
+
+        const QString malformedPath = dir.filePath(QStringLiteral("malformed.bars.json"));
+        QVERIFY(write(malformedPath, "{"));
+        const auto malformed = runBars({QStringLiteral("plan-validate"), malformedPath, QStringLiteral("--json")});
+        QCOMPARE(malformed.exitCode, 1);
+        const QJsonObject malformedObj = QJsonDocument::fromJson(malformed.out.toUtf8()).object();
+        QCOMPARE(malformedObj.value("code").toString(), QStringLiteral("invalid_json"));
+        QCOMPARE(malformedObj.value("path").toString(), QStringLiteral("$"));
+        QCOMPARE(malformedObj.value("message").toString(), QStringLiteral("invalid JSON at line 1, column 2"));
+    }
+
+    void cliPlanValidateUsageErrorsExitTwo() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString okPath = dir.filePath(QStringLiteral("ok.bars.json"));
+        QVERIFY(write(okPath, canonicalPlan()));
+        const QString usage = QStringLiteral("error: usage: bars plan-validate <path> [--json]\n");
+
+        const QList<QStringList> badInvocations = {
+            {"plan-validate"},
+            {"plan-validate", "--json"},
+            {"plan-validate", okPath, okPath},
+            {"plan-validate", okPath, "--unknown"},
+            {"plan-validate", "--unknown", okPath},
+            {"plan-validate", "--json", okPath, "--json", okPath},
+        };
+        for (const QStringList &args : badInvocations) {
+            const auto result = runBars(args);
+            QVERIFY2(result.started, qPrintable(args.join(' ')));
+            QCOMPARE(result.exitCode, 2);
+            QCOMPARE(result.out, QString());
+            QCOMPARE(result.err, usage);
+        }
+    }
+
+    void cliHelpAndVersionWorkHeadless() {
+        const auto help = runBars({QStringLiteral("--help")});
+        QVERIFY(help.started);
+        QCOMPARE(help.exitCode, 0);
+        QCOMPARE(help.err, QString());
+        QVERIFY(help.out.contains(QStringLiteral("plan-validate")));
+        QVERIFY(help.out.contains(QStringLiteral("Usage:")));
+        QVERIFY(help.out.contains(QStringLiteral("--version")));
+
+        const auto shortHelp = runBars({QStringLiteral("-h"), QStringLiteral("ignored")});
+        QCOMPARE(shortHelp.exitCode, 0);
+        QCOMPARE(shortHelp.err, QString());
+        QVERIFY(shortHelp.out.contains(QStringLiteral("plan-validate")));
+
+        for (const QStringList &args : {QStringList{"--version"}, QStringList{"-v"},
+                                        QStringList{"--version", "ignored"}}) {
+            const auto version = runBars(args);
+            QVERIFY(version.started);
+            QCOMPARE(version.exitCode, 0);
+            QCOMPARE(version.out, QStringLiteral("bars 0.1.0\n"));
+            QCOMPARE(version.err, QString());
+        }
     }
 };
 
