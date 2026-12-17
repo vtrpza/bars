@@ -939,6 +939,95 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void windowCtrlMFocusesSongMapAndEscapeReturnsToEditor() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("teclado.txt"));
+        const QString lyrics = QStringLiteral("cabecalho\n[Verso]\nprimeira linha\n[Refrão]\nsegunda linha");
+        QVERIFY(write(lyricsPath, lyrics.toUtf8()));
+        QVERIFY(write(lyricsPath + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"Teclado",
+                          "sections":[{"label":"Verso","kind":"verse","bars":1},
+                                      {"label":"Refrão","kind":"chorus","bars":1}]})"));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        QTRY_VERIFY(songMapEntries(window->contentItem()).size() == 2);
+        QList<QQuickItem *> entries = songMapEntries(window->contentItem());
+        auto *editor = item(window->contentItem(), "editor");
+        QVERIFY(editor);
+        const QString textBefore = editor->property("text").toString();
+        QTRY_VERIFY(!backend.dirty());
+
+        // With no active section, Ctrl+M focuses the first card.
+        editor->forceActiveFocus();
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QCOMPARE(backend.activeSectionIndex(), -1);
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
+        QTRY_VERIFY(entries.at(0)->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(editor->hasActiveFocus());
+
+        // With an active section, Ctrl+M focuses its card and Return activates it.
+        const int end = editor->property("length").toInt();
+        editor->setProperty("cursorPosition", end);
+        QTRY_COMPARE(backend.activeSectionIndex(), 1);
+        QTRY_VERIFY(songMapEntries(window->contentItem()).size() == 2);
+        entries = songMapEntries(window->contentItem());
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
+        QTRY_VERIFY(entries.at(1)->hasActiveFocus());
+        const int expectedStart = backend.sectionStartPosition(1);
+        QVERIFY(expectedStart >= 0);
+        QVERIFY(editor->property("cursorPosition").toInt() != expectedStart);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(editor->property("cursorPosition").toInt(), expectedStart);
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QCOMPARE(backend.activeSectionIndex(), 1);
+        QCOMPARE(editor->property("text").toString(), textBefore);
+        QVERIFY(!backend.dirty());
+
+        // Ctrl+M toggles focus back to the editor while the map has focus.
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
+        entries = songMapEntries(window->contentItem());
+        QTRY_VERIFY(entries.at(1)->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
+        QTRY_VERIFY(editor->hasActiveFocus());
+
+        // Escape also returns focus to the editor without changing text or dirty state.
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
+        entries = songMapEntries(window->contentItem());
+        QTRY_VERIFY(entries.at(1)->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QCOMPARE(editor->property("text").toString(), textBefore);
+        QVERIFY(!backend.dirty());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
     void structurePlanParsesCanonicalExample() {
         const auto result = StructurePlan::parseJson(canonicalPlan());
         QVERIFY2(result.ok, qPrintable(result.error.code + ": " + result.error.message));
@@ -1314,7 +1403,7 @@ private slots:
         QCOMPARE(pg.sections.at(1).startLine, 2);
         QCOMPARE(pg.sections.at(1).endLine, 3);
         QCOMPARE(pg.sections.at(1).filledBars, 1);
-        QVERIFY(pg.sections.at(1).endLine >= 3);
+        QCOMPARE(pg.sections.at(1).endLine, 3);
         QCOMPARE(pg.sections.at(2).startLine, 4);
         QCOMPARE(pg.sections.at(2).endLine, 5);
         QCOMPARE(pg.sections.at(2).filledBars, 2);
@@ -1327,7 +1416,7 @@ private slots:
             {QStringLiteral("Fim"), StructurePlan::Kind::Outro, 2, QString()},
         });
 
-        // Marker mode 0-bar divider counts content as excess but never fills.
+        // Marker mode 0-bar divider is neutral: content lines count nowhere.
         const QString marked = QStringLiteral(
             "[Vaia]\n"
             "um\n"
@@ -1345,7 +1434,7 @@ private slots:
         QCOMPARE(pm.sections.at(0).hint, QStringLiteral("nota"));
         QCOMPARE(pm.sections.at(1).targetBars, 0);
         QCOMPARE(pm.sections.at(1).filledBars, 0);
-        QCOMPARE(pm.sections.at(1).excessBars, 2);
+        QCOMPARE(pm.sections.at(1).excessBars, 0);
         QCOMPARE(pm.sections.at(1).state, QStringLiteral("no_bars"));
         QCOMPARE(pm.sections.at(1).startLine, 3);
         QCOMPARE(pm.sections.at(1).endLine, 6);
@@ -1366,7 +1455,8 @@ private slots:
         const QString positional = QStringLiteral("um\ndois\ntres");
         const auto pp = StructurePlan::computeProgress(plan, positional, 0);
         QCOMPARE(pp.sections.at(0).filledBars, 2);
-        QCOMPARE(pp.sections.at(1).startLine, 2);
+        QCOMPARE(pp.sections.at(1).startLine, -1);
+        QCOMPARE(pp.sections.at(1).endLine, -1);
         QCOMPARE(pp.sections.at(1).state, QStringLiteral("no_bars"));
         QCOMPARE(pp.sections.at(1).filledBars, 0);
         QCOMPARE(pp.sections.at(1).excessBars, 0);
@@ -1374,6 +1464,180 @@ private slots:
         QCOMPARE(pp.sections.at(2).filledBars, 1);
         QCOMPARE(pp.sections.at(2).state, QStringLiteral("in_progress"));
         QCOMPARE(StructurePlan::computeProgress(plan, positional, 2).activeSection, 2);
+    }
+
+    void structurePlanCountsLengthsInCodePoints() {
+        const QString mic = QStringLiteral("🎤");
+        const QString title65 = mic.repeated(65);
+        const QString title120 = mic.repeated(120);
+        const QString title121 = mic.repeated(121);
+        const QString label80 = mic.repeated(80);
+        const QString label81 = mic.repeated(81);
+        const QString hint200 = mic.repeated(200);
+        const QString hint201 = mic.repeated(201);
+
+        const auto makePlan = [](const QString &title, const QString &label, const QString &hint) {
+            return (QStringLiteral("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"") + title
+                    + QStringLiteral("\",\"sections\":[{\"label\":\"") + label
+                    + QStringLiteral("\",\"kind\":\"verse\",\"bars\":2,\"hint\":\"") + hint
+                    + QStringLiteral("\"}]}"))
+                .toUtf8();
+        };
+
+        const auto title65Plan = StructurePlan::parseJson(makePlan(title65, label80, hint200));
+        QVERIFY2(title65Plan.ok, qPrintable(title65Plan.error.message));
+        QCOMPARE(title65Plan.plan.title, title65);
+        QCOMPARE(title65Plan.plan.sections.at(0).label, label80);
+        QCOMPARE(title65Plan.plan.sections.at(0).hint, hint200);
+
+        const auto title120Plan = StructurePlan::parseJson(makePlan(title120, label80, hint200));
+        QVERIFY2(title120Plan.ok, qPrintable(title120Plan.error.message));
+
+        const auto badTitle = StructurePlan::parseJson(makePlan(title121, label80, hint200));
+        QVERIFY(!badTitle.ok);
+        QCOMPARE(badTitle.error.code, QStringLiteral("out_of_range"));
+        QCOMPARE(badTitle.error.fieldPath, QStringLiteral("$.title"));
+        QCOMPARE(badTitle.error.message, QStringLiteral("$.title: must be at most 120 characters"));
+
+        const auto badLabel = StructurePlan::parseJson(makePlan(title65, label81, hint200));
+        QVERIFY(!badLabel.ok);
+        QCOMPARE(badLabel.error.code, QStringLiteral("out_of_range"));
+        QCOMPARE(badLabel.error.fieldPath, QStringLiteral("$.sections[0].label"));
+        QCOMPARE(badLabel.error.message, QStringLiteral("$.sections[0].label: must be at most 80 characters"));
+
+        const auto badHint = StructurePlan::parseJson(makePlan(title65, label80, hint201));
+        QVERIFY(!badHint.ok);
+        QCOMPARE(badHint.error.code, QStringLiteral("out_of_range"));
+        QCOMPARE(badHint.error.fieldPath, QStringLiteral("$.sections[0].hint"));
+        QCOMPARE(badHint.error.message, QStringLiteral("$.sections[0].hint: must be at most 200 characters"));
+    }
+
+    void structurePlanMarkerAcceptsUnicodeWhitespace() {
+        const auto plan = planWith({
+            {QStringLiteral("Intro"), StructurePlan::Kind::Intro, 2, QString()},
+        });
+        const QString text = QStringLiteral("\u00A0[Intro]\u00A0\nlinha");
+        const auto progress = StructurePlan::computeProgress(plan, text, 0);
+        QCOMPARE(progress.sections.size(), 1);
+        QCOMPARE(progress.sections.at(0).startLine, 0);
+        QCOMPARE(progress.sections.at(0).endLine, 1);
+        QCOMPARE(progress.sections.at(0).filledBars, 1);
+        QCOMPARE(progress.sections.at(0).excessBars, 0);
+        QCOMPARE(progress.sections.at(0).state, QStringLiteral("in_progress"));
+        QCOMPARE(progress.activeSection, 0);
+    }
+
+    void structurePlanZeroBarDividersAndCrlfEdges() {
+        // A 0-bar marker divider with content lines reports neutral 0/0.
+        const auto dividerPlan = planWith({
+            {QStringLiteral("Intro"), StructurePlan::Kind::Intro, 2, QString()},
+            {QStringLiteral("Divisor"), StructurePlan::Kind::Interlude, 0, QString()},
+            {QStringLiteral("Verso"), StructurePlan::Kind::Verse, 2, QString()},
+        });
+        const QString dividerText = QStringLiteral(
+            "[Intro]\n"
+            "um\n"
+            "dois\n"
+            "[Divisor]\n"
+            "linha um\n"
+            "linha dois\n"
+            "[Verso]\n"
+            "tres");
+        const auto divider = StructurePlan::computeProgress(dividerPlan, dividerText, 4);
+        QCOMPARE(divider.sections.at(1).startLine, 3);
+        QCOMPARE(divider.sections.at(1).endLine, 5);
+        QCOMPARE(divider.sections.at(1).targetBars, 0);
+        QCOMPARE(divider.sections.at(1).filledBars, 0);
+        QCOMPARE(divider.sections.at(1).excessBars, 0);
+        QCOMPARE(divider.sections.at(1).state, QStringLiteral("no_bars"));
+        QCOMPARE(divider.activeSection, 1);
+
+        // Positional non-last 0-bar section owns no lines (-1/-1) and stays no_bars.
+        const QString fourLines = QStringLiteral("um\ndois\ntres\nquatro");
+        const auto positional = StructurePlan::computeProgress(dividerPlan, fourLines, 2);
+        QCOMPARE(positional.sections.at(0).startLine, 0);
+        QCOMPARE(positional.sections.at(0).endLine, 1);
+        QCOMPARE(positional.sections.at(0).filledBars, 2);
+        QCOMPARE(positional.sections.at(1).startLine, -1);
+        QCOMPARE(positional.sections.at(1).endLine, -1);
+        QCOMPARE(positional.sections.at(1).filledBars, 0);
+        QCOMPARE(positional.sections.at(1).excessBars, 0);
+        QCOMPARE(positional.sections.at(1).state, QStringLiteral("no_bars"));
+        QCOMPARE(positional.sections.at(2).startLine, 2);
+        QCOMPARE(positional.sections.at(2).endLine, 3);
+        QCOMPARE(positional.sections.at(2).filledBars, 2);
+        QCOMPARE(positional.sections.at(2).state, QStringLiteral("complete"));
+        QCOMPARE(positional.activeSection, 2);
+
+        // Last positional 0-bar section owns the tail but still counts nothing.
+        const auto lastZeroPlan = planWith({
+            {QStringLiteral("Intro"), StructurePlan::Kind::Intro, 2, QString()},
+            {QStringLiteral("Fim"), StructurePlan::Kind::Outro, 0, QString()},
+        });
+        const auto lastZero = StructurePlan::computeProgress(lastZeroPlan, fourLines, 2);
+        QCOMPARE(lastZero.sections.at(0).startLine, 0);
+        QCOMPARE(lastZero.sections.at(0).endLine, 1);
+        QCOMPARE(lastZero.sections.at(0).filledBars, 2);
+        QCOMPARE(lastZero.sections.at(1).startLine, 2);
+        QCOMPARE(lastZero.sections.at(1).endLine, 3);
+        QCOMPARE(lastZero.sections.at(1).filledBars, 0);
+        QCOMPARE(lastZero.sections.at(1).excessBars, 0);
+        QCOMPARE(lastZero.sections.at(1).state, QStringLiteral("no_bars"));
+        QCOMPARE(lastZero.activeSection, 1);
+
+        // A 0-bar section past the document end is unmapped but remains no_bars.
+        const auto pastEndPlan = planWith({
+            {QStringLiteral("Intro"), StructurePlan::Kind::Intro, 2, QString()},
+            {QStringLiteral("Fim"), StructurePlan::Kind::Outro, 0, QString()},
+        });
+        const auto pastEnd = StructurePlan::computeProgress(pastEndPlan, QStringLiteral("um\ndois"), 0);
+        QCOMPARE(pastEnd.sections.at(1).startLine, -1);
+        QCOMPARE(pastEnd.sections.at(1).endLine, -1);
+        QCOMPARE(pastEnd.sections.at(1).filledBars, 0);
+        QCOMPARE(pastEnd.sections.at(1).excessBars, 0);
+        QCOMPARE(pastEnd.sections.at(1).state, QStringLiteral("no_bars"));
+
+        const auto nonLastPastEnd = StructurePlan::computeProgress(dividerPlan, QStringLiteral("um"), 0);
+        QCOMPARE(nonLastPastEnd.sections.at(1).startLine, -1);
+        QCOMPARE(nonLastPastEnd.sections.at(1).endLine, -1);
+        QCOMPARE(nonLastPastEnd.sections.at(1).state, QStringLiteral("no_bars"));
+        QCOMPARE(nonLastPastEnd.sections.at(2).startLine, -1);
+        QCOMPARE(nonLastPastEnd.sections.at(2).endLine, -1);
+        QCOMPARE(nonLastPastEnd.sections.at(2).state, QStringLiteral("empty"));
+
+        // CRLF marker lines still bind sections and never fill.
+        const auto crlfMarkerPlan = planWith({
+            {QStringLiteral("Intro"), StructurePlan::Kind::Intro, 2, QString()},
+            {QStringLiteral("Refrão"), StructurePlan::Kind::Chorus, 2, QString()},
+        });
+        const QString crlfMarkers = QStringLiteral("[Intro]\r\num\r\ndois\r\n[Refrão]\r\ntres");
+        const auto crlfMarker = StructurePlan::computeProgress(crlfMarkerPlan, crlfMarkers, 4);
+        QCOMPARE(crlfMarker.sections.at(0).startLine, 0);
+        QCOMPARE(crlfMarker.sections.at(0).endLine, 2);
+        QCOMPARE(crlfMarker.sections.at(0).filledBars, 2);
+        QCOMPARE(crlfMarker.sections.at(0).state, QStringLiteral("complete"));
+        QCOMPARE(crlfMarker.sections.at(1).startLine, 3);
+        QCOMPARE(crlfMarker.sections.at(1).endLine, 4);
+        QCOMPARE(crlfMarker.sections.at(1).filledBars, 1);
+        QCOMPARE(crlfMarker.sections.at(1).state, QStringLiteral("in_progress"));
+        QCOMPARE(crlfMarker.activeSection, 1);
+
+        // CRLF positional lines count as content and keep their line numbers.
+        const auto crlfPositionalPlan = planWith({
+            {QStringLiteral("Intro"), StructurePlan::Kind::Intro, 2, QString()},
+            {QStringLiteral("Verso"), StructurePlan::Kind::Verse, 2, QString()},
+        });
+        const QString crlfPositionalText = QStringLiteral("a\r\nb\r\nc\r\nd");
+        const auto crlfPositional = StructurePlan::computeProgress(crlfPositionalPlan, crlfPositionalText, 3);
+        QCOMPARE(crlfPositional.sections.at(0).startLine, 0);
+        QCOMPARE(crlfPositional.sections.at(0).endLine, 1);
+        QCOMPARE(crlfPositional.sections.at(0).filledBars, 2);
+        QCOMPARE(crlfPositional.sections.at(0).excessBars, 0);
+        QCOMPARE(crlfPositional.sections.at(1).startLine, 2);
+        QCOMPARE(crlfPositional.sections.at(1).endLine, 3);
+        QCOMPARE(crlfPositional.sections.at(1).filledBars, 2);
+        QCOMPARE(crlfPositional.sections.at(1).excessBars, 0);
+        QCOMPARE(crlfPositional.activeSection, 1);
     }
 
     void structurePlanComputesActiveSectionFromCursor() {

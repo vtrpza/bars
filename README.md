@@ -19,6 +19,7 @@ A native Omarchy rap lyric studio and phonetic rhyme editor built with C++ and Q
 | `Ctrl+Shift+S` | Save As |
 | `Ctrl+N` | New lyric sheet |
 | `Ctrl+P` | Load a structure plan (`.bars.json`) |
+| `Ctrl+M` | Focus the song map (press again or `Esc` to return to the editor) |
 | `Ctrl+H` | Cycle highlight mode (Auto / Rhymes / Clean) |
 | `Ctrl+D` | Show or hide the stencil pane |
 | `Ctrl+Shift+D` | Pin current file as stencil & trace over |

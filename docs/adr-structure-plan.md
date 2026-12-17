@@ -73,17 +73,17 @@ Integer = `isDouble() && std::floor(v) == v` (`8.0` ok; `8.5` and `"8"` are `inv
 
 ## 2. Document ↔ plan mapping (deterministic, one rule set)
 
-Split `documentText` on `\n` into 0-based lines. Three classes, tested in order: **blank** (`trimmed().isEmpty()`); **marker candidate** matching `^\s*\[([^\[\]]{1,80})\]\s*$` (bracket text = raw label); **content** (else).
+Split `documentText` on `\n` into 0-based lines. Three classes, tested in order: **blank** (`trimmed().isEmpty()`); **marker candidate** matching `^\s*\[([^\[\]]{1,80})\]\s*$` with Unicode whitespace (same whitespace set as `trimmed()`; bracket text = raw label); **content** (else).
 **Normalization `norm(s)`** (comparison only): trim → NFKD decompose → delete combining marks (`Mark_NonSpacing`, `Mark_SpacingCombining`) → case-fold → collapse internal whitespace to one space. So `[ refrao ]`, `[REFRÃO]`, `[Refrão]` match plan label `"Refrão"`. Numbering is not stripped (`"Verso 1"` ≠ `"Verso"`); display labels stay verbatim. **Mode selection:** marker mode iff ≥1 marker candidate matches (by norm) ≥1 plan label; else positional mode. Recomputed from the document, never stored.
 
 **Marker mode.** Walk lines with `used[i] = false`, `current = -1`:
 - marker candidate: bind to the lowest plan index `i` with `!used[i]` and equal norms → `used[i]=true`, `current=i`, `startLine=endLine=line`; none matches → `current=-1` (previous range ended at `line-1`). Every marker line is a boundary and never fills, matched or not.
 - blank or content line: if `current ≥ 0`, extend `endLine = line`; content counts, blank does not. If `current < 0`, the line maps to no section (active none, counted nowhere).
-- unmatched plan sections keep `startLine = endLine = -1`, `filledBars = excessBars = 0`, state `empty`.
+- unmatched plan sections keep `startLine = endLine = -1`, `filledBars = excessBars = 0`, state `empty` (or `no_bars` when `bars == 0`).
 
-**Positional mode.** Walk sections in plan order, `offset = 0`: a non-last section owns physical lines `[offset, offset + bars - 1]`, the last section owns the tail `[offset, N-1]`; `offset += bars`. Blank and marker lines inside a range occupy positions and stay unfilled; only content lines count. A non-last `bars == 0` section owns nothing; any section with `startLine > N-1` is unmapped (`-1`, `empty`).
+**Positional mode.** Walk sections in plan order, `offset = 0`: a non-last section owns physical lines `[offset, offset + bars - 1]`, the last section owns the tail `[offset, N-1]`; `offset += bars`. Blank and marker lines inside a range occupy positions and stay unfilled; only content lines count. A non-last `bars == 0` section owns nothing and reports `startLine = endLine = -1` with state `no_bars` (never `startLine > endLine`); a last `bars == 0` section still owns the tail range but counts nothing; any other section with `startLine > N-1` is unmapped (`-1`; state `empty`, or `no_bars` when `bars == 0`).
 
-**Counts and states (both modes).** With `c` = content lines in the range, `bars` = target: `filledBars = bars == 0 ? 0 : min(bars, c)`; `excessBars = max(0, c - bars)`; `state` = `no_bars` if `bars == 0`, else `empty` if `filledBars == 0`, else `in_progress` if `filledBars < bars`, else `complete`. `activeSection` = the plan index whose inclusive `[startLine, endLine]` contains `cursorLine` (ranges are disjoint), else `-1`; blank lines inside a range and a section's own marker line are active.
+**Counts and states (both modes).** With `c` = content lines in the range, `bars` = target: `filledBars = bars == 0 ? 0 : min(bars, c)`; `excessBars = bars == 0 ? 0 : max(0, c - bars)` (content lines in a 0-bar range count nowhere); `state` = `no_bars` if `bars == 0`, else `empty` if `filledBars == 0`, else `in_progress` if `filledBars < bars`, else `complete`. `activeSection` = the plan index whose inclusive `[startLine, endLine]` contains `cursorLine` (ranges are disjoint), else `-1`; blank lines inside a range and a section's own marker line are active.
 
 **Worked examples.** Plan `Intro(2), Verso(2), Refrão(2)`; notation `filled/excess state [start,end]`.
 With markers, blank gap, over target:

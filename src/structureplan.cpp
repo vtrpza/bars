@@ -73,6 +73,10 @@ bool isIntegral(const QJsonValue &value) {
     return std::floor(number) == number;
 }
 
+int codePointLength(const QString &text) {
+    return static_cast<int>(text.toUcs4().size());
+}
+
 bool validateUnknownKeys(const QJsonObject &object, const QSet<QString> &allowed, const QString &prefix,
                          ParseResult *out) {
     QStringList keys = object.keys();
@@ -119,11 +123,15 @@ QString normalizeLabel(const QString &text) {
 }
 
 void applyCounts(SectionProgress *section, int contentLines) {
-    section->filledBars = section->targetBars == 0 ? 0 : std::min(section->targetBars, contentLines);
-    section->excessBars = std::max(0, contentLines - section->targetBars);
-    if (section->targetBars == 0)
+    if (section->targetBars == 0) {
+        section->filledBars = 0;
+        section->excessBars = 0;
         section->state = QStringLiteral("no_bars");
-    else if (section->filledBars == 0)
+        return;
+    }
+    section->filledBars = std::min(section->targetBars, contentLines);
+    section->excessBars = std::max(0, contentLines - section->targetBars);
+    if (section->filledBars == 0)
         section->state = QStringLiteral("empty");
     else if (section->filledBars < section->targetBars)
         section->state = QStringLiteral("in_progress");
@@ -231,7 +239,7 @@ ParseResult parseJson(const QByteArray &json) {
         if (!value.isString())
             return errorResult(QStringLiteral("invalid_type"), path, mustBeString(path));
         const QString title = value.toString();
-        if (title.size() > kMaxTitleChars)
+        if (codePointLength(title) > kMaxTitleChars)
             return errorResult(QStringLiteral("out_of_range"), path, atMostCharacters(path, kMaxTitleChars));
         if (title.trimmed().isEmpty())
             return errorResult(QStringLiteral("empty_value"), path, mustNotBeBlank(path));
@@ -289,7 +297,7 @@ ParseResult parseJson(const QByteArray &json) {
                 if (!field.isString())
                     return errorResult(QStringLiteral("invalid_type"), fieldPath, mustBeString(fieldPath));
                 const QString label = field.toString();
-                if (label.size() > kMaxLabelChars)
+                if (codePointLength(label) > kMaxLabelChars)
                     return errorResult(QStringLiteral("out_of_range"), fieldPath,
                                        atMostCharacters(fieldPath, kMaxLabelChars));
                 if (label.trimmed().isEmpty())
@@ -328,7 +336,7 @@ ParseResult parseJson(const QByteArray &json) {
                 if (!field.isString())
                     return errorResult(QStringLiteral("invalid_type"), fieldPath, mustBeString(fieldPath));
                 const QString hint = field.toString();
-                if (hint.size() > kMaxHintChars)
+                if (codePointLength(hint) > kMaxHintChars)
                     return errorResult(QStringLiteral("out_of_range"), fieldPath,
                                        atMostCharacters(fieldPath, kMaxHintChars));
                 section.hint = hint;
@@ -387,11 +395,12 @@ Progress computeProgress(const Plan &plan, const QString &documentText, int curs
         sp.excessBars = 0;
         sp.startLine = -1;
         sp.endLine = -1;
-        sp.state = QStringLiteral("empty");
+        sp.state = section.bars == 0 ? QStringLiteral("no_bars") : QStringLiteral("empty");
         planNorms.append(normalizeLabel(section.label));
     }
 
-    static const QRegularExpression markerRe(QStringLiteral("^\\s*\\[([^\\[\\]]{1,80})\\]\\s*$"));
+    static const QRegularExpression markerRe(QStringLiteral("^\\s*\\[([^\\[\\]]{1,80})\\]\\s*$"),
+                                             QRegularExpression::UseUnicodePropertiesOption);
     const QStringList rawLines = documentText.split(QLatin1Char('\n'));
     QVector<LineInfo> lines;
     lines.reserve(rawLines.size());
@@ -458,27 +467,34 @@ Progress computeProgress(const Plan &plan, const QString &documentText, int curs
         for (int i = 0; i < sectionCount; ++i) {
             const Section &section = plan.sections.at(i);
             const bool last = (i == sectionCount - 1);
-            const int start = offset;
-            const int end = last ? lineCount - 1 : std::min(offset + section.bars - 1, lineCount - 1);
-            offset += section.bars;
             SectionProgress &sp = progress.sections[i];
-            if (start > lineCount - 1) {
+            if (!last && section.bars == 0) {
+                // A non-last 0-bar section owns no lines; keep the neutral divider state.
                 sp.startLine = -1;
                 sp.endLine = -1;
                 sp.filledBars = 0;
                 sp.excessBars = 0;
-                sp.state = QStringLiteral("empty");
+                sp.state = QStringLiteral("no_bars");
+                continue;
+            }
+            const int start = offset;
+            const int end = last ? lineCount - 1 : std::min(offset + section.bars - 1, lineCount - 1);
+            offset += section.bars;
+            if (start > lineCount - 1 || end < start) {
+                sp.startLine = -1;
+                sp.endLine = -1;
+                sp.filledBars = 0;
+                sp.excessBars = 0;
+                sp.state = section.bars == 0 ? QStringLiteral("no_bars") : QStringLiteral("empty");
                 continue;
             }
             sp.startLine = start;
             sp.endLine = end;
             int content = 0;
-            if (end >= start) {
-                const int last = std::min(end, lineCount - 1);
-                for (int line = start; line <= last; ++line) {
-                    if (lines.at(line).content())
-                        ++content;
-                }
+            const int lastLine = std::min(end, lineCount - 1);
+            for (int line = start; line <= lastLine; ++line) {
+                if (lines.at(line).content())
+                    ++content;
             }
             applyCounts(&sp, content);
         }

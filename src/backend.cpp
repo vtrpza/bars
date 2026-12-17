@@ -289,6 +289,8 @@ bool Backend::replacePlan(const StructurePlan::Plan &plan, const QString &planPa
 }
 
 void Backend::rebuildSongMap() {
+    if (m_plan.sections.isEmpty() && m_songMap.isEmpty())
+        return;
     const StructurePlan::Progress progress =
         StructurePlan::computeProgress(m_plan, currentRawText(), m_cursorLine);
     QVariantList next;

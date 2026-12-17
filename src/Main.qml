@@ -177,6 +177,30 @@ ApplicationWindow {
         })
     }
 
+    function toggleSongMapFocus() {
+        if (songMapList.activeFocus) {
+            editor.forceActiveFocus()
+            return
+        }
+        if (!backend.hasPlan || songMapList.count <= 0)
+            return
+        let planIndex = backend.activeSectionIndex
+        if (planIndex < 0)
+            planIndex = 0
+        const target = win.rightToLeft ? songMapList.count - 1 - planIndex : planIndex
+        if (target < 0 || target >= songMapList.count)
+            return
+        songMapList.currentIndex = target
+        songMapList.positionViewAtIndex(target, ListView.Contain)
+        Qt.callLater(function() {
+            win.focusSongMapEntry(target, 4)
+        })
+    }
+
+    function returnFocusToEditor() {
+        editor.forceActiveFocus()
+    }
+
     function guardDirty(actionName) {
         if (!backend.dirty) {
             runPendingAction(actionName)
@@ -274,6 +298,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+?"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.guardDirty("open") }
     Shortcut { sequence: "Ctrl+P"; onActivated: backend.requestLoadPlan() }
+    Shortcut { sequence: "Ctrl+M"; onActivated: win.toggleSongMapFocus() }
     Shortcut { sequence: "Ctrl+S"; onActivated: backend.save() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: backend.requestSaveAs() }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.guardDirty("new") }
@@ -826,6 +851,10 @@ ApplicationWindow {
                                     Keys.onReturnPressed: win.activateSection(planIndex)
                                     Keys.onEnterPressed: win.activateSection(planIndex)
                                     Keys.onSpacePressed: win.activateSection(planIndex)
+                                    Keys.onEscapePressed: function(event) {
+                                        win.returnFocusToEditor()
+                                        event.accepted = true
+                                    }
                                     Keys.onLeftPressed: win.focusAdjacentSection(index, win.rightToLeft ? 1 : -1)
                                     Keys.onRightPressed: win.focusAdjacentSection(index, win.rightToLeft ? -1 : 1)
 
@@ -893,7 +922,7 @@ ApplicationWindow {
 
                                                 Label {
                                                     objectName: "sectionEntryExcess"
-                                                    visible: sectionCard.excessBars > 0
+                                                    visible: sectionCard.excessBars > 0 && sectionCard.targetBars > 0
                                                     text: qsTr("+%1").arg(sectionCard.excessBars)
                                                     font.family: win.monoFont
                                                     font.pixelSize: 9
@@ -1484,6 +1513,7 @@ ApplicationWindow {
                 model: [
                     { keys: "Ctrl+O / Ctrl+S", action: qsTr("Open / Save file") },
                     { keys: "Ctrl+P", action: qsTr("Load a structure plan (.bars.json)") },
+                    { keys: "Ctrl+M", action: qsTr("Focus the song map") },
                     { keys: "Ctrl+H", action: qsTr("Cycle highlight mode (Auto / Rhymes / Clean)") },
                     { keys: "Ctrl+D", action: qsTr("Show or hide the stencil pane") },
                     { keys: "Ctrl+Shift+D", action: qsTr("Pin current file as stencil & trace over") },
