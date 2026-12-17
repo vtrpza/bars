@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Bars
+Name[pt_BR]=Bars
+Name[da]=Bars
+Name[ar]=Bars
+Comment=Rap lyric studio with live phonetic rhyme highlighting and BPM pockets
+Comment[pt_BR]=Editor de rap com realce fonético de rimas, sílabas ao vivo e modo decalque
+Comment[da]=Raptekst-editor med automatisk rimfremhævning og BPM-takt
+Comment[ar]=محرر كلمات راب مع إبراز القوافي والإيقاع
+Exec=bars %F
+Icon=bars
+Terminal=false
+Categories=AudioVideo;Utility;TextEditor;
+MimeType=text/plain;
+StartupWMClass=bars
