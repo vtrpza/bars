@@ -151,14 +151,30 @@ ApplicationWindow {
         backend.updateCursorPosition(position)
     }
 
+    function focusSongMapEntry(target, remainingAttempts) {
+        if (songMapList.currentIndex !== target || target < 0 || target >= songMapList.count)
+            return
+        const entry = songMapList.itemAtIndex(target)
+        if (entry) {
+            entry.forceActiveFocus()
+            return
+        }
+        if (remainingAttempts > 0) {
+            Qt.callLater(function() {
+                win.focusSongMapEntry(target, remainingAttempts - 1)
+            })
+        }
+    }
+
     function focusAdjacentSection(index, step) {
         const target = index + step
         if (target < 0 || target >= songMapList.count)
             return
+        songMapList.currentIndex = target
         songMapList.positionViewAtIndex(target, ListView.Contain)
-        const entry = songMapList.itemAtIndex(target)
-        if (entry)
-            entry.forceActiveFocus()
+        Qt.callLater(function() {
+            win.focusSongMapEntry(target, 4)
+        })
     }
 
     function guardDirty(actionName) {
@@ -810,15 +826,15 @@ ApplicationWindow {
                                     Keys.onReturnPressed: win.activateSection(planIndex)
                                     Keys.onEnterPressed: win.activateSection(planIndex)
                                     Keys.onSpacePressed: win.activateSection(planIndex)
-                                    Keys.onLeftPressed: win.focusAdjacentSection(index, -1)
-                                    Keys.onRightPressed: win.focusAdjacentSection(index, 1)
+                                    Keys.onLeftPressed: win.focusAdjacentSection(index, win.rightToLeft ? 1 : -1)
+                                    Keys.onRightPressed: win.focusAdjacentSection(index, win.rightToLeft ? -1 : 1)
 
                                     MouseArea {
                                         id: sectionMouse
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: win.activateSection(sectionCard.index)
+                                        onClicked: win.activateSection(sectionCard.planIndex)
                                     }
 
                                     ToolTip.visible: sectionMouse.containsMouse

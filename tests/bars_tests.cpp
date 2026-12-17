@@ -12,6 +12,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTextDocument>
 #include <QtTest>
@@ -859,6 +860,80 @@ private slots:
         QCOMPARE(editor->property("text").toString(), textBefore);
         QCOMPARE(backend.songMap(), mapBefore);
         QCOMPARE(backend.planTitle(), QStringLiteral("Saltos"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void songMapRtlClickAndArrowsUsePlanSections() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("rtl.txt"));
+        const QString lyrics = QStringLiteral("[Verso]\nprimeira linha\n[Refrão]\nsegunda linha");
+        QVERIFY(write(lyricsPath, lyrics.toUtf8()));
+        QVERIFY(write(lyricsPath + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"RTL",
+                          "sections":[{"label":"Verso","kind":"verse","bars":1},
+                                      {"label":"Refrão","kind":"chorus","bars":1}]})"));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        const Qt::LayoutDirection previousDirection = QGuiApplication::layoutDirection();
+        QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+        auto restoreDirection = qScopeGuard([previousDirection] {
+            QGuiApplication::setLayoutDirection(previousDirection);
+        });
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        QTRY_VERIFY(songMapEntries(window->contentItem()).size() == 2);
+        QList<QQuickItem *> entries = songMapEntries(window->contentItem());
+        QQuickItem *versoEntry = entries.at(0);
+        QQuickItem *refraoEntry = entries.at(1);
+
+        // The reversed RTL model makes the second plan section the first visual entry.
+        QCOMPARE(refraoEntry->property("index").toInt(), 0);
+        QCOMPARE(refraoEntry->property("planIndex").toInt(), 1);
+        const QPoint clickPoint = refraoEntry->mapToScene(QPointF(refraoEntry->width() / 2,
+                                                                  refraoEntry->height() / 2)).toPoint();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, clickPoint);
+        QTRY_COMPARE(backend.activeSectionIndex(), 1);
+        auto *editor = item(window->contentItem(), "editor");
+        QVERIFY(editor);
+        QCOMPARE(editor->property("cursorPosition").toInt(), backend.sectionStartPosition(1));
+
+        // Arrow keys step in visual direction while RTL reverses the model.
+        QTRY_VERIFY((entries = songMapEntries(window->contentItem())).size() == 2);
+        versoEntry = entries.at(0);
+        refraoEntry = entries.at(1);
+        refraoEntry->forceActiveFocus();
+        QTRY_VERIFY(refraoEntry->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_VERIFY(versoEntry->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_VERIFY(refraoEntry->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.activeSectionIndex(), 1);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
