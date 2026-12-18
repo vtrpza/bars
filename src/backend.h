@@ -14,6 +14,7 @@
 class FilePicker;
 class RapHighlighter;
 class Theme;
+class YtPlayer;
 
 // Owns document I/O, atomic saving, real-time PT-BR phonetic analysis,
 // syntax highlighters, tattoo-stencil split state, and the visual BPM pulse.
@@ -72,6 +73,7 @@ public:
     QString planTitle() const { return m_plan.title; }
     QVariantList songMap() const { return m_songMap; }
     int activeSectionIndex() const { return m_activeSectionIndex; }
+    YtPlayer *player() const { return m_player; }
 
     int highlightMode() const { return m_highlightMode; }
     bool splitStencil() const { return m_splitStencil; }
@@ -166,6 +168,7 @@ private:
 
     Theme *m_theme = nullptr;
     FilePicker *m_picker = nullptr;
+    YtPlayer *m_player = nullptr;
     QTextDocument *m_doc = nullptr;
     QTextDocument *m_stencilDoc = nullptr;
     RapHighlighter *m_highlighter = nullptr;

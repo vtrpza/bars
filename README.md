@@ -66,6 +66,20 @@ schema is [`share/structure-plan.schema.json`](share/structure-plan.schema.json)
   conversation about the song. It asks the AI to reply with only the JSON plan
   in the schema above, ready to save as `<lyrics file>.bars.json`.
 
+## YouTube playback
+
+Play a beat from YouTube alongside the lyrics. Bars does not bundle or install
+its dependencies: `mpv` and `yt-dlp` must be installed on the system.
+
+- **Controls:** the track URL field, play/pause, seek slider, volume, whole-track
+  loop toggle, and live position/duration readout.
+- **Shortcuts:** `Ctrl+L` focuses the track URL field (`Esc` returns focus to the
+  editor); `Ctrl+Shift+Space` toggles play/pause.
+- **Where the URL lives:** an optional `youtube` string in the sibling
+  `.bars.json` structure plan (or in a plan loaded explicitly with `Ctrl+P`).
+  Loading a plan fills the URL field without autoplaying, and editing the URL
+  field never writes to the plan file.
+
 ## Build and test
 
 ```bash

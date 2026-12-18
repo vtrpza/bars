@@ -31,6 +31,9 @@ target_link_libraries(bars_tests PRIVATE bars_core Qt6::Test)
 add_test(NAME bars_tests COMMAND bars_tests)
 set_tests_properties(bars_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
+add_executable(fake_mpv tests/fake_mpv.cpp)
+target_link_libraries(fake_mpv PRIVATE Qt6::Core Qt6::Network)
+
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)

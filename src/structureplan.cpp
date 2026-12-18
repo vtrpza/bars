@@ -209,7 +209,8 @@ ParseResult parseJson(const QByteArray &json) {
     ParseResult failure;
 
     const QSet<QString> rootAllowed = {
-        QStringLiteral("schema"), QStringLiteral("title"), QStringLiteral("bpm"), QStringLiteral("sections")};
+        QStringLiteral("schema"), QStringLiteral("title"), QStringLiteral("bpm"), QStringLiteral("youtube"),
+        QStringLiteral("sections")};
     if (!validateUnknownKeys(root, rootAllowed, QStringLiteral("$."), &failure))
         return failure;
 
@@ -256,6 +257,22 @@ ParseResult parseJson(const QByteArray &json) {
         if (number < kMinBpm || number > kMaxBpm)
             return errorResult(QStringLiteral("out_of_range"), path, mustBeBetween(path, kMinBpm, kMaxBpm));
         plan.bpm = static_cast<int>(number);
+    }
+
+    // youtube (optional)
+    if (root.contains(QStringLiteral("youtube"))) {
+        const QString path = QStringLiteral("$.youtube");
+        const QJsonValue value = root.value(QStringLiteral("youtube"));
+        if (!value.isString())
+            return errorResult(QStringLiteral("invalid_type"), path, mustBeString(path));
+        const QString raw = value.toString();
+        if (codePointLength(raw) > kMaxYoutubeChars)
+            return errorResult(QStringLiteral("out_of_range"), path, atMostCharacters(path, kMaxYoutubeChars));
+        const YouTubeUrl::Result validated = YouTubeUrl::validate(raw);
+        if (!validated.ok)
+            return errorResult(QStringLiteral("invalid_value"), path,
+                               PlanTr::tr("%1: must be a YouTube URL").arg(path));
+        plan.youtube = validated.url;
     }
 
     // sections
