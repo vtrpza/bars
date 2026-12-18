@@ -43,6 +43,7 @@ Rectangle {
     signal clearPlayerError()
 
     readonly property bool trackVisible: root.hasTrack || root.playerErrorText !== ""
+    readonly property bool mirrored: LayoutMirroring.enabled
     readonly property real effectiveSeekRatio: root.playerErrorText !== ""
                                                      ? 0
                                                      : Math.max(0, Math.min(1, root.seekRatio))
@@ -107,7 +108,7 @@ Rectangle {
         color: root.trackVisible ? tk.ink12 : tk.ink10
 
         Rectangle {
-            x: 0
+            x: root.mirrored ? parent.width - width : 0
             y: 0
             height: parent.height
             width: parent.width * (seekMouse.pressed ? root.pressedSeekRatio : root.effectiveSeekRatio)
@@ -179,7 +180,7 @@ Rectangle {
                             color: done ? tk.ink30 : tk.ink12
 
                             Rectangle {
-                                x: 0
+                                x: root.mirrored ? parent.width - width : 0
                                 y: 0
                                 height: parent.height
                                 width: parent.width * parent.fraction
@@ -313,6 +314,7 @@ Rectangle {
                 Row {
                     id: sectionCountRow
                     anchors.verticalCenter: parent.verticalCenter
+                    LayoutMirroring.enabled: false
                     spacing: 4
 
                     Label {
@@ -538,6 +540,7 @@ Rectangle {
                 Row {
                     id: timeRow
                     anchors.verticalCenter: parent.verticalCenter
+                    LayoutMirroring.enabled: false
                     spacing: 4
 
                     Label {

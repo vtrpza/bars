@@ -160,6 +160,8 @@ private:
     void rebuildMetricsAndFamilies();
     void refreshActiveLineTelemetry();
     void rebuildSongMap();
+    void scheduleLineHeight();
+    void applyLineHeight();
     bool replacePlan(const StructurePlan::Plan &plan, const QString &planPath);
     void updateDirtyState();
     void setError(const QString &msg);
@@ -187,7 +189,7 @@ private:
     QString m_stencilTitle;
     QString m_stencilText;
     int m_stencilRevision = 0;
-    bool m_inspectorOpen = true;
+    bool m_inspectorOpen = false;
 
     int m_bpm = 125;
     bool m_metronomeRunning = false;
@@ -197,6 +199,8 @@ private:
     QVector<qint64> m_tapIntervals;
 
     int m_fontSize = 19;
+    bool m_lineHeightPending = false;
+    bool m_applyingLineHeight = false;
     QTimer m_analyzeDebounce;
 
     Phonetics::DocumentAnalysis m_analysis;

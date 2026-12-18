@@ -1,7 +1,6 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
-        <file alias="TransportStrip.qml">TransportStrip.qml</file>
         <file alias="NadaTokens.qml">NadaTokens.qml</file>
         <file alias="NadaStatusLine.qml">NadaStatusLine.qml</file>
         <file alias="NadaBpmPopover.qml">NadaBpmPopover.qml</file>

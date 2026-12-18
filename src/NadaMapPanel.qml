@@ -1,7 +1,6 @@
 // qmllint disable unqualified
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import QtQuick.Effects
 
 Rectangle {
@@ -384,6 +383,7 @@ Rectangle {
 
             width: root.entryWidth(flex)
             height: 40
+            clip: true
             color: entryMouse.containsMouse || entry.activeFocus ? tk.ink06 : "transparent"
             activeFocusOnTab: true
             LayoutMirroring.enabled: root.rightToLeft
@@ -425,19 +425,16 @@ Rectangle {
                 width: Math.max(0, parent.width - 32)
                 spacing: 8
 
-                RowLayout {
+                Row {
                     width: parent.width
                     spacing: 8
 
                     Label {
                         objectName: "sectionEntryLabel"
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
                         text: entry.entryLabel
                         font.pixelSize: 12
                         font.weight: entry.active ? 500 : 400
                         color: entry.active ? tk.accent : (entry.zero ? tk.ink45 : tk.ink85)
-                        elide: Text.ElideRight
                         verticalAlignment: Text.AlignVCenter
                     }
                     Label {

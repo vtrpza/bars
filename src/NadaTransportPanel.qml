@@ -390,6 +390,7 @@ Rectangle {
                 Row {
                     id: timeRow
                     anchors.verticalCenter: parent.verticalCenter
+                    LayoutMirroring.enabled: false
                     spacing: 4
 
                     Label {
