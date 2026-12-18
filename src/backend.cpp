@@ -13,11 +13,13 @@
 #include "portalfilepicker.h"
 #include "raphighlighter.h"
 #include "theme.h"
+#include "ytplayer.h"
 
 namespace {
 
 bool planEqual(const StructurePlan::Plan &a, const StructurePlan::Plan &b) {
-    if (a.title != b.title || a.bpm != b.bpm || a.sections.size() != b.sections.size())
+    if (a.title != b.title || a.bpm != b.bpm || a.youtube != b.youtube
+        || a.sections.size() != b.sections.size())
         return false;
     for (int i = 0; i < a.sections.size(); ++i) {
         const auto &left = a.sections.at(i);
@@ -52,6 +54,7 @@ Backend::Backend(Theme *theme, FilePicker *picker, QObject *parent)
     : QObject(parent),
       m_theme(theme),
       m_picker(picker ? picker : new PortalFilePicker(this)) {
+    m_player = new YtPlayer(this);
     m_analyzeDebounce.setSingleShot(true);
     m_analyzeDebounce.setInterval(45);
     connect(&m_analyzeDebounce, &QTimer::timeout, this, &Backend::runAnalysis);
@@ -178,18 +181,24 @@ bool Backend::openPath(const QString &path) {
     StructurePlan::Plan nextPlan;
     QString nextPlanPath;
     QString sidecarError;
+    bool sidecarLoaded = false;
+    bool sidecarInvalid = false;
     const QString sidecarPath = m_filePath + QStringLiteral(".bars.json");
     if (QFileInfo::exists(sidecarPath)) {
         const StructurePlan::ParseResult parsed = StructurePlan::parseFile(sidecarPath);
         if (parsed.ok) {
             nextPlan = parsed.plan;
             nextPlanPath = sidecarPath;
+            sidecarLoaded = true;
         } else {
+            sidecarInvalid = true;
             sidecarError = tr("Invalid plan %1: %2")
                                .arg(QFileInfo(sidecarPath).fileName(), parsed.error.message);
         }
     }
     replacePlan(nextPlan, nextPlanPath);
+    if (!sidecarInvalid)
+        m_player->setTrackUrl(sidecarLoaded ? nextPlan.youtube : QString());
     if (!sidecarError.isEmpty())
         setError(sidecarError);
 
@@ -262,6 +271,7 @@ void Backend::newDocument() {
     m_cursorLine = 0;
     m_cursorColumn = 0;
     replacePlan(StructurePlan::Plan{}, QString());
+    m_player->setTrackUrl(QString());
     runAnalysis();
 }
 
@@ -327,6 +337,7 @@ bool Backend::loadPlan(const QString &path) {
         return false;
     }
     replacePlan(parsed.plan, QFileInfo(path).absoluteFilePath());
+    m_player->setTrackUrl(parsed.plan.youtube);
     rebuildSongMap();
     return true;
 }
@@ -340,6 +351,7 @@ void Backend::requestLoadPlan() {
 void Backend::clearPlan() {
     clearError();
     replacePlan(StructurePlan::Plan{}, QString());
+    m_player->setTrackUrl(QString());
     rebuildSongMap();
 }
 

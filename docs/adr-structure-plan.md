@@ -1,6 +1,6 @@
 # ADR 001 — Structure plan v1 (.bars.json), song-map boundary and CLI
 
-Status: accepted for the structure-cues PoC, branch `feat/structure-cues`. Product contract: `docs/poc-song-map.md`.
+Status: accepted for the structure-cues PoC, branch `feat/structure-cues`; amended by ADR 002 (`docs/adr-youtube-playback.md`) — optional `youtube` field, CLI success `youtube` key and the `Ctrl+L` / `Ctrl+Shift+Space` shortcuts. Product contract: `docs/poc-song-map.md`.
 Machine-readable schema: `share/structure-plan.schema.json` (one-for-one with §1). Implementer cards quote this document verbatim.
 
 ## 0. Modules and dependency direction
@@ -23,6 +23,7 @@ UTF-8, one JSON object, no comments, no trailing data. Strict: unknown fields ar
 | `schema` | string | yes | exactly `"bars.structure-plan/v1"` |
 | `title` | string | yes | 1–120 chars, ≥1 non-whitespace char; stored verbatim |
 | `bpm` | integer | no | 60–220 inclusive (matches `Backend::setBpm` clamp); absent → `Plan::bpm = 0` |
+| `youtube` | string | no | YouTube URL validated by `YouTubeUrl::validate` (ADR 002 §2): http(s) YouTube host + 11-char id, 1–2048 code points, trimmed value stored; absent → `Plan::youtube = ""` |
 | `sections` | array | yes | 1–32 objects in plan order |
 | `sections[].label` | string | yes | 1–80 chars, ≥1 non-whitespace char; stored verbatim |
 | `sections[].kind` | string | yes | one of `intro`, `verse`, `chorus`, `bridge`, `interlude`, `outro` |
@@ -48,7 +49,7 @@ Integer = `isDouble() && std::floor(v) == v` (`8.0` ok; `8.5` and `"8"` are `inv
 }
 ```
 
-**Validation order, first error wins:** (1) file exists → readable → ≤ 64 KiB; (2) JSON parses; (3) root is an object; (4) per object: unknown keys in `QJsonObject::keys()` order (alphabetical) → missing required fields in table order → present fields in table order. Paths are JSONPath-like, 0-based: `$`, `$.bpm`, `$.sections[2].bars`; file-level errors use `$`. Messages exclude the file name; callers prefix it (§6).
+**Validation order, first error wins:** (1) file exists → readable → ≤ 64 KiB; (2) JSON parses; (3) root is an object; (4) per object: unknown keys in `QJsonObject::keys()` order (alphabetical) → missing required fields in table order → present fields in table order (root: `schema`, `title`, `bpm`, `youtube`, `sections`). Paths are JSONPath-like, 0-based: `$`, `$.bpm`, `$.sections[2].bars`; file-level errors use `$`. Messages exclude the file name; callers prefix it (§6). ADR 002 §5.1/§5.2 add the `youtube` rows below and the ADR 002 §5.2 CLI key.
 
 | Invalid input | `code` | `fieldPath` | Exact `message` |
 |---|---|---|---|
@@ -66,6 +67,9 @@ Integer = `isDouble() && std::floor(v) == v` (`8.0` ok; `8.5` and `"8"` are `inv
 | label with 81 chars | `out_of_range` | `$.sections[0].label` | `$.sections[0].label: must be at most 80 characters` |
 | `"title": 7` | `invalid_type` | `$.title` | `$.title: must be a string` |
 | `"bpm": 300` | `out_of_range` | `$.bpm` | `$.bpm: must be between 60 and 220` |
+| `"youtube": 7` | `invalid_type` | `$.youtube` | `$.youtube: must be a string` |
+| `youtube` with 2049 chars | `out_of_range` | `$.youtube` | `$.youtube: must be at most 2048 characters` |
+| `"youtube": "https://example.com/x"` (or blank / bad id) | `invalid_value` | `$.youtube` | `$.youtube: must be a YouTube URL` |
 | body is `{` | `invalid_json` | `$` | `invalid JSON at line 1, column 2` |
 | missing / unreadable / >64 KiB file | `file_not_found` / `file_unreadable` / `file_too_large` | `$` | `plan file not found` / `plan file cannot be read` / `plan file exceeds 64 KiB` |
 
@@ -104,13 +108,15 @@ Intro `[0,1] 1/0 in_progress`; Verso unmapped `empty`; Refrão `[4,7] 2/1 comple
 `src/structureplan.h` (locked names, QtCore only):
 
 ```cpp
+#include "youtubeurl.h"   // ADR 002 §2: YouTubeUrl::validate, kMaxUrlChars
 namespace StructurePlan {
 inline constexpr int kMaxFileBytes = 65536, kMaxSections = 32, kMaxBarsPerSection = 64;
 inline constexpr int kMaxLabelChars = 80, kMaxHintChars = 200, kMaxTitleChars = 120;
+inline constexpr int kMaxYoutubeChars = YouTubeUrl::kMaxUrlChars; // 2048
 inline constexpr int kMinBpm = 60, kMaxBpm = 220;
 enum class Kind { Intro, Verse, Chorus, Bridge, Interlude, Outro };
 struct Section { QString label; Kind kind = Kind::Verse; int bars = 0; QString hint; };
-struct Plan { QString title; int bpm = 0; QVector<Section> sections; };          // bpm 0 = absent
+struct Plan { QString title; int bpm = 0; QString youtube; QVector<Section> sections; }; // bpm 0, youtube "" = absent
 struct ParseError { QString code; QString fieldPath; QString message; };
 struct ParseResult { bool ok = false; Plan plan; ParseError error; };
 struct SectionProgress {
@@ -162,11 +168,11 @@ signals: void planChanged(); void songMapChanged();
 | Invocation | stdout | stderr | exit |
 |---|---|---|---|
 | `plan-validate ok.bars.json` | `OK: Fita na Moqueta (6 sections)\n` | empty | 0 |
-| `plan-validate ok.bars.json --json` | `{"bpm":125,"ok":true,"sections":6,"title":"Fita na Moqueta"}\n` | empty | 0 |
+| `plan-validate ok.bars.json --json` | `{"bpm":125,"ok":true,"sections":6,"title":"Fita na Moqueta","youtube":null}\n` | empty | 0 |
 | `plan-validate bad.bars.json` | empty | `error: /p/bad.bars.json: $.sections[0].bars: required field is missing\n` | 1 |
 | `plan-validate bad.bars.json --json` | `{"code":"missing_field","message":"$.sections[0].bars: required field is missing","ok":false,"path":"$.sections[0].bars"}\n` | empty | 1 |
 
-JSON is one compact UTF-8 line from `QJsonDocument::toJson(Compact)`; Qt sorts keys, so key order is not part of the contract. Success keys `ok`, `title`, `bpm` (number or `null` when absent), `sections` (count). Failure keys `ok`, `code`, `path` (field path), `message`; file-level failures use `path` `$`. The CLI never installs `Translator`: output is always the English source text (scripts use codes and exit codes), while its literals are `tr()`-visible so the catalog test forces translations (§6).
+JSON is one compact UTF-8 line from `QJsonDocument::toJson(Compact)`; Qt sorts keys, so key order is not part of the contract. Success keys `ok`, `title`, `bpm` (number or `null` when absent), `sections` (count), `youtube` (string or `null` when absent, ADR 002 §5.2). Failure keys `ok`, `code`, `path` (field path), `message`; file-level failures use `path` `$`. The CLI never installs `Translator`: output is always the English source text (scripts use codes and exit codes), while its literals are `tr()`-visible so the catalog test forces translations (§6).
 
 ## 6. Errors and i18n
 
@@ -182,7 +188,7 @@ Stable ASCII codes: `file_not_found`, `file_unreadable`, `file_too_large`, `inva
 ## 7. Shortcut and placement
 
 Existing shortcuts (all preserved): `F1`, `Ctrl+?`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+N`, `Ctrl+Q`, `Ctrl+H`, `Ctrl+D`, `Ctrl+Shift+D`, `Ctrl+R`, `Ctrl+Space`, `Ctrl+T`, `Ctrl+Up`, `Ctrl+Down`, `Ctrl+=`, `Ctrl++`, `Ctrl+-`, `Ctrl+0`, `Alt+Z`. **New: `Ctrl+P` → `backend.requestLoadPlan()`** (plan/plano, unused, no bare letter). Clear plan has no global shortcut (map-local action). Add `Ctrl+P` to the F1/Ctrl+? overlay Repeater and the README table. **New: `Ctrl+M` → `toggleSongMapFocus()`** (map/mapa, unused): moves focus into the song map so cards are operable with `Left`/`Right`/`Return`/`Space`, and pressing `Ctrl+M` again or `Esc` returns focus to the editor (the editor consumes `Tab`, so this is the keyboard route into the map). Add `Ctrl+M` to the F1/Ctrl+? overlay Repeater and the README table.
-**Placement:** an always-present horizontal strip in the centre column, directly above the `RowLayout` holding `GutterItem` + the editor `Flickable` (inside the existing centre `Item`), full centre width; the empty placeholder uses the same strip. Stencil pane and inspector keep their columns, so the strip never overlaps gutter, editor, stencil, inspector, error banner or status bar. Height, wrap/scroll and visuals belong to the UI card; it must keep the editor usable at 760x500 with stencil split and inspector open.
+**Placement:** an always-present horizontal strip in the centre column, directly above the `RowLayout` holding `GutterItem` + the editor `Flickable` (inside the existing centre `Item`), full centre width; the empty placeholder uses the same strip. Stencil pane and inspector keep their columns, so the strip never overlaps gutter, editor, stencil, inspector, error banner or status bar. Height, wrap/scroll and visuals belong to the UI card; it must keep the editor usable at 760x500 with stencil split and inspector open. **ADR 002 §7 adds the transport strip directly below this song-map strip (same centre column), plus `Ctrl+L` and `Ctrl+Shift+Space`.**
 
 ## 8. Test plan (write each test RED first)
 
@@ -191,7 +197,7 @@ Existing shortcuts (all preserved): `F1`, `Ctrl+?`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Sh
 - **Mapping/progress:** `structurePlanMapsMarkerModeSections`, `structurePlanMarkerMatchingToleratesCaseAccentsWhitespace`, `structurePlanFallsBackToPositionalMapping`, `structurePlanCountsFilledExcessAndStates`, `structurePlanComputesActiveSectionFromCursor`.
 - **Backend integration:** `backendLoadsPlanAndRecomputesSongMapOnEdits`, `backendDiscoversSidecarOnOpenAndClearsOnDocumentChange`, `backendExplicitLoadTakesPrecedenceAndClearHidesPlan`, `backendKeepsPreviousPlanOnInvalidLoad`, `backendPlanDoesNotTouchDocumentOrDirtyState`, `backendSectionStartPositionAndActiveTracking`.
 - **CLI via QProcess** (`applicationDirPath() + "/bars"`, no DISPLAY/WAYLAND_DISPLAY, `QT_QPA_PLATFORM=offscreen`): `cliPlanValidateAcceptsValidPlan`, `cliPlanValidateRejectsInvalidPlan`, `cliPlanValidateUsageErrorsExitTwo`, `cliHelpAndVersionWorkHeadless`.
-- **Window/QML (UI card):** `songMapWindowShowsPlanAndTracksTyping`, `songMapWindowJumpsToSectionAndShowsErrors`.
+- **Window/QML (UI card):** `songMapWindowShowsPlanAndTracksTyping`, `songMapWindowJumpsToSectionAndShowsErrors`. ADR 002 §8 lists the YouTube-playback slots (URL, fake-player IPC, parser `youtube`, CLI, backend, transport window).
 
 ## 9. Alternatives rejected, invariants, revisit
 

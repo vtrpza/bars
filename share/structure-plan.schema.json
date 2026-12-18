@@ -23,6 +23,12 @@
       "minimum": 60,
       "maximum": 220
     },
+    "youtube": {
+      "description": "Optional YouTube URL for the beat/track. Accepted hosts: youtube.com (watch?v=ID, shorts/ID, embed/ID, live/ID), youtu.be/ID, youtube-nocookie.com/embed/ID, with optional www./m./music. subdomains as allowed by ADR 002. Video id is 11 chars [A-Za-z0-9_-]; query parameters and fragment are kept verbatim. Trimmed before validation; the pattern below is indicative and YouTubeUrl::validate in the app/CLI is authoritative.",
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^(?:https?://(?:youtube\\.com|www\\.youtube\\.com|m\\.youtube\\.com|music\\.youtube\\.com)/(?:watch/?\\?(?:[^#]*&)?v=[A-Za-z0-9_-]{11}(?:[&#].*)?|(?:shorts|embed|live)/[A-Za-z0-9_-]{11}/?)(?:[?#].*)?|https?://(?:www\\.)?youtu\\.be/[A-Za-z0-9_-]{11}/?(?:[?#].*)?|https?://(?:www\\.)?youtube-nocookie\\.com/embed/[A-Za-z0-9_-]{11}/?(?:[?#].*)?)$"
+    },
     "sections": {
       "description": "Song sections in performance order. 1-32 entries.",
       "type": "array",

@@ -4,6 +4,8 @@
 #include <QString>
 #include <QVector>
 
+#include "youtubeurl.h"
+
 // Pure structure-plan parser and document-to-plan progress mapping.
 // QtCore only: never includes Backend, Theme, FilePicker, Phonetics, Gui/Quick
 // or QTextDocument. Line numbers are 0-based and inclusive.
@@ -11,6 +13,7 @@ namespace StructurePlan {
 
 inline constexpr int kMaxFileBytes = 65536, kMaxSections = 32, kMaxBarsPerSection = 64;
 inline constexpr int kMaxLabelChars = 80, kMaxHintChars = 200, kMaxTitleChars = 120;
+inline constexpr int kMaxYoutubeChars = YouTubeUrl::kMaxUrlChars;
 inline constexpr int kMinBpm = 60, kMaxBpm = 220;
 
 enum class Kind { Intro, Verse, Chorus, Bridge, Interlude, Outro };
@@ -25,6 +28,7 @@ struct Section {
 struct Plan {
     QString title;
     int bpm = 0; // 0 = absent
+    QString youtube; // "" = absent
     QVector<Section> sections;
 };
 

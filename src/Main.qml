@@ -25,8 +25,9 @@ ApplicationWindow {
     readonly property string monoFont: "JetBrainsMono Nerd Font"
     readonly property color surfaceColor: theme.colors.dark_background || theme.background
     readonly property color elevatedColor: theme.colors.lighter_background || theme.background
-    readonly property color borderColor: theme.colors.selection || "#292e42"
-    readonly property color mutedColor: theme.colors.dark_foreground || theme.colors.muted || "#6c7086"
+    readonly property color borderColor: theme.colors.selection || Qt.alpha(theme.foreground, 0.22)
+    readonly property color mutedColor: theme.colors.dark_foreground || theme.colors.muted
+                                          || Qt.alpha(theme.foreground, 0.62)
     readonly property int gutterWidth: 68
 
     property bool wordWrap: false
@@ -308,6 +309,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+D"; onActivated: win.guardDirty("trace") }
     Shortcut { sequence: "Ctrl+R"; onActivated: backend.toggleInspector() }
     Shortcut { sequence: "Ctrl+Space"; onActivated: backend.toggleMetronome() }
+    Shortcut { sequence: "Ctrl+L"; onActivated: transportStrip.focusUrl() }
+    Shortcut { sequence: "Ctrl+Shift+Space"; onActivated: transportStrip.togglePlayback() }
     Shortcut { sequence: "Ctrl+T"; onActivated: backend.tapTempo() }
     Shortcut { sequence: "Ctrl+Up"; onActivated: backend.adjustBpm(1) }
     Shortcut { sequence: "Ctrl+Down"; onActivated: backend.adjustBpm(-1) }
@@ -1007,21 +1010,34 @@ ApplicationWindow {
                             }
                         }
 
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            height: 1
-                            color: win.borderColor
-                        }
-                    }
-
-                    RowLayout {
-                        anchors.top: songMapStrip.bottom
+                    Rectangle {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
-                        spacing: 0
+                        height: 1
+                        color: win.borderColor
+                    }
+                }
+
+                TransportStrip {
+                    id: transportStrip
+                    anchors.top: songMapStrip.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    surfaceColor: win.surfaceColor
+                    elevatedColor: win.elevatedColor
+                    borderColor: win.borderColor
+                    mutedColor: win.mutedColor
+                    rightToLeft: win.rightToLeft
+                    onEscapeRequested: win.returnFocusToEditor()
+                }
+
+                RowLayout {
+                    anchors.top: transportStrip.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    spacing: 0
 
                         // High-FPS C++ painted gutter synced to editorFlick.contentY.
                         GutterItem {
@@ -1519,6 +1535,8 @@ ApplicationWindow {
                     { keys: "Ctrl+Shift+D", action: qsTr("Pin current file as stencil & trace over") },
                     { keys: "Ctrl+R", action: qsTr("Show or hide the rhyme inspector") },
                     { keys: "Ctrl+Space", action: qsTr("Start or stop the visual BPM pulse") },
+                    { keys: "Ctrl+L", action: qsTr("Focus the track URL field") },
+                    { keys: "Ctrl+Shift+Space", action: qsTr("Play or pause the track") },
                     { keys: "Ctrl+T", action: qsTr("Tap tempo BPM") },
                     { keys: "Ctrl+Up / Down", action: qsTr("Adjust BPM") },
                     { keys: "Ctrl++ / − / 0", action: qsTr("Zoom text") },

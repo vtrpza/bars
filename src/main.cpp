@@ -22,6 +22,7 @@
 #include "structureplan.h"
 #include "theme.h"
 #include "translator.h"
+#include "ytplayer.h"
 
 namespace {
 
@@ -84,6 +85,9 @@ int runPlanValidate(int argc, char *argv[]) {
             object.insert(QStringLiteral("bpm"),
                           result.plan.bpm > 0 ? QJsonValue(result.plan.bpm) : QJsonValue(QJsonValue::Null));
             object.insert(QStringLiteral("sections"), result.plan.sections.size());
+            object.insert(QStringLiteral("youtube"), result.plan.youtube.isEmpty()
+                                                          ? QJsonValue(QJsonValue::Null)
+                                                          : QJsonValue(result.plan.youtube));
             printOut(QString::fromUtf8(QJsonDocument(object).toJson(QJsonDocument::Compact)) + QLatin1Char('\n'));
         } else {
             printOut(BarsCli::tr("OK: %1 (%2 sections)").arg(result.plan.title).arg(result.plan.sections.size())
@@ -164,6 +168,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("ytPlayer", backend.player());
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
