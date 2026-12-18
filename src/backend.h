@@ -196,7 +196,7 @@ private:
     QElapsedTimer m_tapClock;
     QVector<qint64> m_tapIntervals;
 
-    int m_fontSize = 14;
+    int m_fontSize = 19;
     QTimer m_analyzeDebounce;
 
     Phonetics::DocumentAnalysis m_analysis;

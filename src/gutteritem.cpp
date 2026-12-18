@@ -7,29 +7,20 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
+#include <algorithm>
 
 #include "theme.h"
 
 namespace {
 
-QColor themeColor(const Theme *theme, const QString &key, const QColor &fallback) {
-    if (!theme)
-        return fallback;
-    const QVariant v = theme->colors().value(key);
-    return v.isValid() ? v.value<QColor>() : fallback;
+QColor ink(const Theme *theme, qreal alpha) {
+    QColor c = theme ? theme->foreground() : QColor(230, 230, 233);
+    c.setAlphaF(alpha);
+    return c;
 }
 
-QColor densityColor(const Theme *theme, int density) {
-    const bool light = theme && theme->light();
-    QColor c;
-    switch (density) {
-    case 1: c = themeColor(theme, QStringLiteral("cyan"), QColor("#7dcfff")); break;
-    case 2: c = themeColor(theme, QStringLiteral("green"), QColor("#9ece6a")); break;
-    case 3: c = themeColor(theme, QStringLiteral("yellow"), QColor("#e0af68")); break;
-    case 4: c = themeColor(theme, QStringLiteral("red"), QColor("#f7768e")); break;
-    default: c = themeColor(theme, QStringLiteral("muted"), QColor("#5c5c66")); break;
-    }
-    return light ? c.darker(130) : c;
+QColor accentColor(const Theme *theme) {
+    return theme ? theme->accent() : QColor(122, 162, 247);
 }
 
 } // namespace
@@ -115,40 +106,37 @@ void GutterItem::setFontFamily(const QString &family) {
     update();
 }
 
+void GutterItem::setRightToLeft(bool rightToLeft) {
+    if (m_rightToLeft == rightToLeft)
+        return;
+    m_rightToLeft = rightToLeft;
+    emit changed();
+    update();
+}
+
+void GutterItem::setLineHeight(int height) {
+    if (m_lineHeight == height)
+        return;
+    m_lineHeight = height;
+    emit changed();
+    update();
+}
+
 void GutterItem::paint(QPainter *painter) {
     const qreal w = width();
     const qreal h = height();
     if (w <= 0 || h <= 0)
         return;
 
-    const QColor bg = themeColor(m_theme, QStringLiteral("dark_background"),
-                                 m_theme ? m_theme->background() : QColor("#13141c"));
-    const QColor border = themeColor(m_theme, QStringLiteral("selection"), QColor("#292e42"));
-    const QColor muted = themeColor(m_theme, QStringLiteral("dark_foreground"),
-                                    themeColor(m_theme, QStringLiteral("muted"), QColor("#565f89")));
-    const QColor fg = m_theme ? m_theme->foreground() : QColor("#e6e6e9");
-
-    painter->fillRect(QRectF(0, 0, w, h), bg);
-    painter->fillRect(QRectF(w - 1, 0, 1, h), border);
-
     QTextDocument *doc = m_quickDoc ? m_quickDoc->textDocument() : nullptr;
     if (!doc)
         return;
 
-    QFont numFont(m_fontFamily);
-    numFont.setPixelSize(std::max(10, m_fontSize - 2));
-    const QFontMetricsF editorFm([&] {
-        QFont ef(m_fontFamily);
-        ef.setPixelSize(m_fontSize);
-        return ef;
-    }());
-    const qreal fallbackLineH = editorFm.lineSpacing();
-
-    QFont pillFont(m_fontFamily);
-    pillFont.setPixelSize(std::max(9, m_fontSize - 3));
-    pillFont.setWeight(QFont::Bold);
-
-    const qreal pillRadius = m_theme ? std::min<qreal>(4.0, std::max<qreal>(2.0, m_theme->radius())) : 3.0;
+    // Transparent background: no fill, no border, no line numbers.
+    QFont countFont(m_fontFamily);
+    const int countPx = std::max(9, static_cast<int>(qRound(m_fontSize * 0.58)));
+    countFont.setPixelSize(countPx);
+    const qreal fallbackLineH = m_lineHeight > 0 ? static_cast<qreal>(m_lineHeight) : 34.0;
 
     QTextBlock block = doc->begin();
     int idx = 0;
@@ -171,47 +159,63 @@ void GutterItem::paint(QPainter *painter) {
 
         if (y + blockHeight >= -4.0) {
             const bool active = (idx == m_cursorLine);
-            if (active) {
-                QColor hl = border;
-                hl.setAlpha(140);
-                painter->fillRect(QRectF(0, y, w - 1, blockHeight), hl);
-            }
-
-            // Line number on the left column.
-            painter->setFont(numFont);
-            painter->setPen(active ? fg : muted);
-            const QRectF numRect(4, y, 28, std::min(blockHeight, fallbackLineH + 2));
-            painter->drawText(numRect, Qt::AlignRight | Qt::AlignVCenter, QString::number(idx + 1));
-
-            // Syllable density badge + rhyme color accent tick on the right column.
+            int syl = 0;
+            int density = 0;
             if (idx < m_metrics.size()) {
                 const QVariantMap m = m_metrics[idx].toMap();
-                const int syl = m.value(QStringLiteral("syllables")).toInt();
-                const int density = m.value(QStringLiteral("density")).toInt();
-                const QColor rhymeCol = m.value(QStringLiteral("color")).value<QColor>();
+                syl = m.value(QStringLiteral("syllables")).toInt();
+                density = m.value(QStringLiteral("density")).toInt();
+            }
 
-                if (syl > 0) {
-                    const QColor dCol = densityColor(m_theme, density);
-                    QColor pillBg = dCol;
-                    pillBg.setAlpha(m_theme && m_theme->light() ? 40 : 48);
-
-                    const qreal rowH = std::min(blockHeight, fallbackLineH + 2);
-                    const qreal pillH = std::min<qreal>(rowH - 4.0, std::max<qreal>(14.0, m_fontSize + 1));
-                    const qreal pillY = y + (rowH - pillH) * 0.5;
-                    const QRectF pillRect(37, pillY, 24, pillH);
-
-                    painter->setPen(Qt::NoPen);
-                    painter->setBrush(pillBg);
-                    painter->drawRoundedRect(pillRect, pillRadius, pillRadius);
-
-                    painter->setFont(pillFont);
-                    painter->setPen(dCol);
-                    painter->drawText(pillRect, Qt::AlignCenter, QString::number(syl));
+            if (syl > 0) {
+                QFont font(countFont);
+                int weight = 400;
+                QColor color = ink(m_theme, 0.72);
+                switch (density) {
+                case 1:
+                    color = ink(m_theme, 0.45);
+                    weight = 400;
+                    break;
+                case 2:
+                    color = ink(m_theme, 0.72);
+                    weight = 400;
+                    break;
+                case 3:
+                    color = ink(m_theme, 0.85);
+                    weight = 500;
+                    break;
+                case 4:
+                    color = ink(m_theme, 1.00);
+                    weight = 700;
+                    break;
+                default:
+                    break;
                 }
-
-                if (rhymeCol.isValid() && rhymeCol.alpha() > 0) {
-                    painter->fillRect(QRectF(w - 4, y + 2, 3, std::max<qreal>(4.0, blockHeight - 4)), rhymeCol);
+                if (active) {
+                    color = accentColor(m_theme);
+                    weight = density == 4 ? 700 : 600;
                 }
+                font.setWeight(static_cast<QFont::Weight>(weight));
+                painter->setFont(font);
+                painter->setPen(color);
+
+                const QString text = QString::number(syl);
+                if (m_rightToLeft) {
+                    const QRectF rect(4.0, y, std::max<qreal>(0.0, w - 4.0), blockHeight);
+                    painter->drawText(rect, Qt::AlignLeft | Qt::AlignVCenter, text);
+                } else {
+                    const QRectF rect(0.0, y, std::max<qreal>(0.0, w - 4.0), blockHeight);
+                    painter->drawText(rect, Qt::AlignRight | Qt::AlignVCenter, text);
+                }
+            }
+
+            if (active) {
+                const QColor accent = accentColor(m_theme);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(accent);
+                const qreal tickX = m_rightToLeft ? w - 2.0 : 0.0;
+                const qreal tickY = y + (blockHeight - 14.0) / 2.0;
+                painter->drawRoundedRect(QRectF(tickX, tickY, 2.0, 14.0), 1.0, 1.0);
             }
         }
 

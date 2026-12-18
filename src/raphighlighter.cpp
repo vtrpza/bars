@@ -2,24 +2,26 @@
 
 #include <QRegularExpression>
 #include <QTextBlock>
+#include <algorithm>
 
 #include "theme.h"
 
 namespace {
 
-// Pull a named color from the Omarchy theme with safe fallback.
-QColor themeColor(const Theme *theme, const QString &key, const QColor &fallback) {
-    if (!theme)
-        return fallback;
-    const QVariant v = theme->colors().value(key);
-    return v.isValid() ? v.value<QColor>() : fallback;
+// Neutral ink derived from the theme foreground: the only colour other than
+// the accent that the document highlighter uses.
+QColor ink(const Theme *theme, qreal alpha) {
+    QColor c = theme ? theme->foreground() : QColor(230, 230, 233);
+    c.setAlphaF(alpha);
+    return c;
 }
 
-// Ensure sufficient legibility on light themes by slightly deepening bright pastel tones.
-QColor legibleColor(const QColor &c, bool lightTheme) {
-    if (!lightTheme)
-        return c;
-    return c.darker(135);
+QColor accentColor(const Theme *theme) {
+    return theme ? theme->accent() : QColor(122, 162, 247);
+}
+
+bool isEvenOrdinal(int slot) {
+    return (((slot % 2) + 2) % 2) == 0;
 }
 
 } // namespace
@@ -28,14 +30,6 @@ RapHighlighter::RapHighlighter(QTextDocument *parent, Theme *theme)
     : QSyntaxHighlighter(parent), m_theme(theme) {
     if (m_theme)
         connect(m_theme, &Theme::changed, this, &RapHighlighter::refreshPalette);
-}
-
-QColor RapHighlighter::familyColor(const Theme *theme, int slot) {
-    static const char *keys[6] = {"cyan", "magenta", "green", "yellow", "red", "blue"};
-    static const char *fallbacks[6] = {"#7dcfff", "#bb9af7", "#9ece6a", "#e0af68", "#f7768e", "#7aa2f7"};
-    const int idx = ((slot % 6) + 6) % 6;
-    const QColor base = themeColor(theme, QLatin1String(keys[idx]), QColor(fallbacks[idx]));
-    return legibleColor(base, theme && theme->light());
 }
 
 void RapHighlighter::setAnalysis(const Phonetics::DocumentAnalysis &analysis) {
@@ -57,19 +51,56 @@ void RapHighlighter::setDimmed(bool dimmed) {
     rehighlight();
 }
 
+void RapHighlighter::setCursorLine(int line) {
+    setCursorPosition(line, m_cursorColumn);
+}
+
+void RapHighlighter::setCursorPosition(int line, int column) {
+    if (m_cursorLine == line && m_cursorColumn == column)
+        return;
+    m_cursorLine = line;
+    m_cursorColumn = column;
+    rehighlight();
+}
+
 void RapHighlighter::refreshPalette() {
     rehighlight();
 }
 
-QTextCharFormat RapHighlighter::makeRhymeFormat(int slot) const {
-    const QColor fg = familyColor(m_theme, slot);
-    QColor bg = fg;
-    bg.setAlpha(m_theme && m_theme->light() ? 38 : (m_dimmed ? 28 : 44));
+int RapHighlighter::hotSlot() const {
+    if (m_cursorColumn < 0 || m_cursorLine < 0 || m_cursorLine >= m_lines.size())
+        return -1;
+    const Phonetics::LineAnalysis &la = m_lines.at(m_cursorLine);
+    if (la.kind != Phonetics::LineKind::Lyric)
+        return -1;
+    int slot = -1;
+    for (const Phonetics::WordToken &t : la.tokens) {
+        if (t.colorSlot >= 0 && m_cursorColumn >= t.start && m_cursorColumn <= t.start + t.length)
+            slot = t.colorSlot;
+    }
+    return slot;
+}
 
+int RapHighlighter::activeSectionLine() const {
+    if (m_cursorLine < 0 || m_lines.isEmpty())
+        return -1;
+    int line = std::min(m_cursorLine, static_cast<int>(m_lines.size()) - 1);
+    for (; line >= 0; --line) {
+        if (m_lines.at(line).kind == Phonetics::LineKind::Section)
+            return line;
+    }
+    return -1;
+}
+
+QTextCharFormat RapHighlighter::makeRhymeFormat(int slot, bool hot) const {
+    const bool even = isEvenOrdinal(slot);
     QTextCharFormat fmt;
-    fmt.setForeground(m_dimmed ? fg.darker(115) : fg);
-    fmt.setBackground(bg);
-    fmt.setFontWeight(QFont::DemiBold);
+    fmt.setForeground(ink(m_theme, m_dimmed ? 0.72 : 1.00));
+    fmt.setFontWeight(QFont::Normal);
+    if (even)
+        fmt.setBackground(ink(m_theme, hot ? 0.11 : 0.055));
+    fmt.setUnderlineStyle(even ? QTextCharFormat::SingleUnderline : QTextCharFormat::DotLine);
+    fmt.setUnderlineColor(ink(m_theme, hot ? 0.75 : 0.55));
     return fmt;
 }
 
@@ -89,50 +120,69 @@ void RapHighlighter::highlightBlock(const QString &text) {
         la.kind = Phonetics::classifyLine(text, &la.lyricStart, &la.barTag);
     }
 
-    if (m_mode == RhymesMode) {
-        if (la.kind == Phonetics::LineKind::Section) {
-            QTextCharFormat secFmt;
-            secFmt.setForeground(legibleColor(m_theme ? m_theme->accent() : QColor("#7aa2f7"),
-                                              m_theme && m_theme->light()));
-            secFmt.setFontWeight(QFont::Bold);
-            setFormat(0, text.size(), secFmt);
-            return;
-        }
-        if (la.kind == Phonetics::LineKind::Lyric) {
-            for (const Phonetics::WordToken &t : la.tokens) {
-                if (t.colorSlot >= 0 && t.start >= 0 && t.start + t.length <= text.size())
-                    setFormat(t.start, t.length, makeRhymeFormat(t.colorSlot));
-            }
-        }
+    if (la.kind == Phonetics::LineKind::Section) {
+        QTextCharFormat secFmt;
+        const bool active = lineNum == activeSectionLine();
+        secFmt.setForeground(active ? accentColor(m_theme) : ink(m_theme, 0.72));
+        secFmt.setFontPointSize(7.9);
+        secFmt.setFontWeight(600);
+        secFmt.setFontLetterSpacingType(QFont::PercentageSpacing);
+        secFmt.setFontLetterSpacing(118);
+        setFormat(0, text.size(), secFmt);
         return;
     }
+
+    if (la.kind == Phonetics::LineKind::Lyric) {
+        QTextCharFormat base;
+        base.setForeground(ink(m_theme, m_dimmed ? 0.72 : 1.00));
+        base.setFontWeight(QFont::Normal);
+        setFormat(0, text.size(), base);
+
+        if (la.lyricStart > 0) {
+            QTextCharFormat prefix;
+            prefix.setForeground(ink(m_theme, 0.45));
+            setFormat(0, std::min(la.lyricStart, static_cast<int>(text.size())), prefix);
+            if (m_mode == AutoMode)
+                highlightMetaCues(text.left(la.lyricStart));
+        }
+
+        const int hot = hotSlot();
+        for (const Phonetics::WordToken &t : la.tokens) {
+            if (t.colorSlot >= 0 && t.start >= 0 && t.start + t.length <= text.size())
+                setFormat(t.start, t.length, makeRhymeFormat(t.colorSlot, t.colorSlot == hot));
+        }
+
+        if (m_mode == AutoMode)
+            highlightLyricCues(text, la.lyricStart);
+        return;
+    }
+
+    if (m_mode == RhymesMode)
+        return;
 
     highlightStencilLine(text, la);
 }
 
 void RapHighlighter::highlightStencilLine(const QString &text, const Phonetics::LineAnalysis &la) {
-    const bool light = m_theme && m_theme->light();
-    const QColor muted = themeColor(m_theme, QStringLiteral("muted"), QColor("#5c5c66"));
-    const QColor accent = legibleColor(m_theme ? m_theme->accent() : QColor("#7aa2f7"), light);
-
     switch (la.kind) {
     case Phonetics::LineKind::Blank:
         return;
 
     case Phonetics::LineKind::Divider: {
         QTextCharFormat fmt;
-        fmt.setForeground(muted);
+        fmt.setForeground(ink(m_theme, 0.45));
         setFormat(0, text.size(), fmt);
         return;
     }
 
     case Phonetics::LineKind::Section: {
         QTextCharFormat fmt;
-        fmt.setForeground(accent);
-        fmt.setFontWeight(QFont::Bold);
-        QColor tint = accent;
-        tint.setAlpha(light ? 26 : 30);
-        fmt.setBackground(tint);
+        const bool active = currentBlock().blockNumber() == activeSectionLine();
+        fmt.setForeground(active ? accentColor(m_theme) : ink(m_theme, 0.72));
+        fmt.setFontPointSize(7.9);
+        fmt.setFontWeight(600);
+        fmt.setFontLetterSpacingType(QFont::PercentageSpacing);
+        fmt.setFontLetterSpacing(118);
         setFormat(0, text.size(), fmt);
         return;
     }
@@ -145,53 +195,31 @@ void RapHighlighter::highlightStencilLine(const QString &text, const Phonetics::
         highlightMetaCues(text);
         return;
 
-    case Phonetics::LineKind::Lyric: {
-        // Dim prefix ("Guia :" or "C33 [EbMaj7 | 808] :") while keeping bar tags readable.
-        if (la.lyricStart > 0) {
-            QTextCharFormat prefixFmt;
-            prefixFmt.setForeground(muted);
-            setFormat(0, la.lyricStart, prefixFmt);
-            highlightMetaCues(text.left(la.lyricStart));
-        }
-
-        // First apply automatic PT-BR vowel-rhyme pill highlights.
-        for (const Phonetics::WordToken &t : la.tokens) {
-            if (t.colorSlot >= 0 && t.start >= 0 && t.start + t.length <= text.size())
-                setFormat(t.start, t.length, makeRhymeFormat(t.colorSlot));
-        }
-
-        // Layer stencil delivery cues (CAPS stresses, // pauses, >>> enjambments, ad-libs, mutes).
-        highlightLyricCues(text, la.lyricStart);
+    case Phonetics::LineKind::Lyric:
+        // Handled above.
         return;
-    }
     }
 }
 
 void RapHighlighter::highlightGridLine(const QString &text) {
-    const bool light = m_theme && m_theme->light();
-    const QColor muted = themeColor(m_theme, QStringLiteral("muted"), QColor("#5c5c66"));
-    const QColor cyan = legibleColor(themeColor(m_theme, QStringLiteral("cyan"), QColor("#7dcfff")), light);
-    const QColor red = legibleColor(themeColor(m_theme, QStringLiteral("red"), QColor("#f7768e")), light);
-    const QColor yellow = legibleColor(themeColor(m_theme, QStringLiteral("yellow"), QColor("#e0af68")), light);
-
     QTextCharFormat base;
-    base.setForeground(muted);
+    base.setForeground(ink(m_theme, 0.45));
     setFormat(0, text.size(), base);
 
-    // Highlight strong hits 'X' in beat grids.
+    // Strong hits 'X' in beat grids.
     QTextCharFormat hitFmt;
-    hitFmt.setForeground(cyan);
-    hitFmt.setFontWeight(QFont::Bold);
+    hitFmt.setForeground(ink(m_theme, 0.85));
+    hitFmt.setFontWeight(600);
     static const QRegularExpression hitRe(QStringLiteral("(?<![A-Za-z])X(?![A-Za-z])"));
     for (auto it = hitRe.globalMatch(text); it.hasNext();) {
         const auto m = it.next();
         setFormat(m.capturedStart(), m.capturedLength(), hitFmt);
     }
 
-    // Highlight beat numbers [1] [2] [3*] [4] and clap marker 3*.
+    // Beat numbers [1] [2] [3*] [4].
     QTextCharFormat beatFmt;
-    beatFmt.setForeground(yellow);
-    beatFmt.setFontWeight(QFont::DemiBold);
+    beatFmt.setForeground(ink(m_theme, 0.72));
+    beatFmt.setFontWeight(600);
     static const QRegularExpression beatRe(QStringLiteral("\\[[1-4]\\*?\\]"));
     for (auto it = beatRe.globalMatch(text); it.hasNext();) {
         const auto m = it.next();
@@ -199,9 +227,10 @@ void RapHighlighter::highlightGridLine(const QString &text) {
     }
 
     QTextCharFormat clapFmt;
-    clapFmt.setForeground(red);
-    clapFmt.setFontWeight(QFont::Bold);
-    static const QRegularExpression clapRe(QStringLiteral("(?:3\\*|CLAP\\+ADLIB|SILÊNCIO TOTAL[^\\]]*|CORTE TOTAL[^\\]]*)"));
+    clapFmt.setForeground(ink(m_theme, 0.85));
+    clapFmt.setFontWeight(600);
+    static const QRegularExpression clapRe(
+        QStringLiteral("(?:3\\*|CLAP\\+ADLIB|SILÊNCIO TOTAL[^\\]]*|CORTE TOTAL[^\\]]*)"));
     for (auto it = clapRe.globalMatch(text); it.hasNext();) {
         const auto m = it.next();
         setFormat(m.capturedStart(), m.capturedLength(), clapFmt);
@@ -209,24 +238,24 @@ void RapHighlighter::highlightGridLine(const QString &text) {
 }
 
 void RapHighlighter::highlightMetaCues(const QString &text) {
-    const bool light = m_theme && m_theme->light();
-    const QColor muted = themeColor(m_theme, QStringLiteral("dark_foreground"),
-                                    themeColor(m_theme, QStringLiteral("muted"), QColor("#6c7086")));
-    const QColor blue = legibleColor(themeColor(m_theme, QStringLiteral("blue"), QColor("#7aa2f7")), light);
-    const QColor green = legibleColor(themeColor(m_theme, QStringLiteral("green"), QColor("#9ece6a")), light);
-    const QColor yellow = legibleColor(themeColor(m_theme, QStringLiteral("yellow"), QColor("#e0af68")), light);
-    const QColor red = legibleColor(themeColor(m_theme, QStringLiteral("red"), QColor("#f7768e")), light);
-
     QTextCharFormat base;
-    base.setForeground(muted);
+    base.setForeground(ink(m_theme, 0.45));
     setFormat(0, text.size(), base);
 
-    // Bar markers (C09, C36-C40) and chords (EbMaj7, Fm9, DbMaj7, Cm7).
+    // Bar markers (C09, C36-C40).
+    QTextCharFormat barTagFmt;
+    barTagFmt.setForeground(ink(m_theme, 0.72));
+    static const QRegularExpression barTagRe(QStringLiteral("\\bC\\d{2}(?:-C\\d{2})?\\b"));
+    for (auto it = barTagRe.globalMatch(text); it.hasNext();) {
+        const auto m = it.next();
+        setFormat(m.capturedStart(), m.capturedLength(), barTagFmt);
+    }
+
+    // Chords (EbMaj7, Fm9, DbMaj7, Cm7).
     QTextCharFormat chordFmt;
-    chordFmt.setForeground(blue);
-    chordFmt.setFontWeight(QFont::Bold);
+    chordFmt.setForeground(ink(m_theme, 0.45));
     static const QRegularExpression chordRe(
-        QStringLiteral("\\b(?:C\\d{2}(?:-C\\d{2})?|[A-G][b#]?(?:Maj7|maj7|m9|m7|m|7|6/9)?)\\b"));
+        QStringLiteral("\\b[A-G][b#]?(?:Maj7|maj7|m9|m7|m|7|6/9)?\\b"));
     for (auto it = chordRe.globalMatch(text); it.hasNext();) {
         const auto m = it.next();
         if (m.captured().size() >= 2)
@@ -235,8 +264,7 @@ void RapHighlighter::highlightMetaCues(const QString &text) {
 
     // 808 and BPM telemetry.
     QTextCharFormat bassFmt;
-    bassFmt.setForeground(green);
-    bassFmt.setFontWeight(QFont::Bold);
+    bassFmt.setForeground(ink(m_theme, 0.72));
     static const QRegularExpression bassRe(
         QStringLiteral("\\b(?:808|SEM 808|125\\.0 BPM|\\d{2,3}(?:\\.\\d+)?\\s*BPM|[0-9]+:[0-9]{2}(?:\\.[0-9])?)\\b"));
     for (auto it = bassRe.globalMatch(text); it.hasNext();) {
@@ -244,21 +272,18 @@ void RapHighlighter::highlightMetaCues(const QString &text) {
         setFormat(m.capturedStart(), m.capturedLength(), bassFmt);
     }
 
-    // Highlight rule lead-ins (> Regra...) in warm yellow.
+    // Highlight rule lead-ins (> Regra...) in neutral ink.
     if (text.trimmed().startsWith(u'>')) {
         QTextCharFormat tipFmt;
-        tipFmt.setForeground(yellow);
+        tipFmt.setForeground(ink(m_theme, 0.72));
         tipFmt.setFontItalic(true);
         setFormat(0, text.size(), tipFmt);
     }
 
-    // Critical alerts: MUTE TOTAL, CORTE SECO, SILÊNCIO ABSOLUTO, A CAPELLA.
+    // Critical alerts: neutral strong ink, no hue.
     QTextCharFormat alertFmt;
-    alertFmt.setForeground(red);
-    alertFmt.setFontWeight(QFont::Bold);
-    QColor alertBg = red;
-    alertBg.setAlpha(light ? 30 : 40);
-    alertFmt.setBackground(alertBg);
+    alertFmt.setForeground(ink(m_theme, 0.85));
+    alertFmt.setFontWeight(600);
     static const QRegularExpression alertRe(
         QStringLiteral("(?:>>>\\s*)?(?:MUTE TOTAL[^<\\n]*|CORTE SECO[^\\n]*|SILÊNCIO ABSOLUTO|A CAPELLA!?)"));
     for (auto it = alertRe.globalMatch(text); it.hasNext();) {
@@ -268,35 +293,22 @@ void RapHighlighter::highlightMetaCues(const QString &text) {
 }
 
 void RapHighlighter::highlightLyricCues(const QString &text, int startOffset) {
-    const bool light = m_theme && m_theme->light();
-    const QColor orange = legibleColor(themeColor(m_theme, QStringLiteral("orange"), QColor("#ff9e64")), light);
-    const QColor magenta = legibleColor(themeColor(m_theme, QStringLiteral("magenta"), QColor("#bb9af7")), light);
-    const QColor yellow = legibleColor(themeColor(m_theme, QStringLiteral("yellow"), QColor("#e0af68")), light);
-    const QColor red = legibleColor(themeColor(m_theme, QStringLiteral("red"), QColor("#f7768e")), light);
-    const QColor muted = themeColor(m_theme, QStringLiteral("dark_foreground"),
-                                    themeColor(m_theme, QStringLiteral("muted"), QColor("#6c7086")));
-
     const QString slice = text.mid(startOffset);
 
     // 1. Stressed CAPS syllables inside words (2+ consecutive uppercase letters) -> bold weight
-    //    while preserving any underlying rhyme pill background!
+    //    while preserving any underlying rhyme pill background.
     static const QRegularExpression capsRe(QStringLiteral("[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{2,}"));
     for (auto it = capsRe.globalMatch(slice); it.hasNext();) {
         const auto m = it.next();
         const int pos = startOffset + m.capturedStart();
         QTextCharFormat f = format(pos);
         f.setFontWeight(QFont::ExtraBold);
-        if (!f.hasProperty(QTextFormat::ForegroundBrush)) {
-            const QColor bright = themeColor(m_theme, QStringLiteral("bright_foreground"),
-                                             m_theme ? m_theme->foreground() : QColor("#e6e6e9"));
-            f.setForeground(bright);
-        }
         setFormat(pos, m.capturedLength(), f);
     }
 
-    // 2. Breath / silence cuts "//" -> bold warm orange so pauses are unmistakable.
+    // 2. Breath / silence cuts "//".
     QTextCharFormat pauseFmt;
-    pauseFmt.setForeground(orange);
+    pauseFmt.setForeground(ink(m_theme, 0.85));
     pauseFmt.setFontWeight(QFont::Bold);
     static const QRegularExpression pauseRe(QStringLiteral("//"));
     for (auto it = pauseRe.globalMatch(slice); it.hasNext();) {
@@ -304,9 +316,9 @@ void RapHighlighter::highlightLyricCues(const QString &text, int startOffset) {
         setFormat(startOffset + m.capturedStart(), m.capturedLength(), pauseFmt);
     }
 
-    // 3. Cross-bar enjambment arrows ">>>" -> vivid magenta.
+    // 3. Cross-bar enjambment arrows ">>>".
     QTextCharFormat enjFmt;
-    enjFmt.setForeground(magenta);
+    enjFmt.setForeground(ink(m_theme, 0.72));
     enjFmt.setFontWeight(QFont::Bold);
     static const QRegularExpression enjRe(QStringLiteral(">>>"));
     for (auto it = enjRe.globalMatch(slice); it.hasNext();) {
@@ -316,7 +328,7 @@ void RapHighlighter::highlightLyricCues(const QString &text, int startOffset) {
 
     // 4. Staccato plosive attack markers "!" before syllables.
     QTextCharFormat plosFmt;
-    plosFmt.setForeground(yellow);
+    plosFmt.setForeground(ink(m_theme, 0.85));
     plosFmt.setFontWeight(QFont::Bold);
     static const QRegularExpression plosRe(QStringLiteral("!(?=[A-Za-zÀ-ÖØ-öø-ÿ])"));
     for (auto it = plosRe.globalMatch(slice); it.hasNext();) {
@@ -326,7 +338,7 @@ void RapHighlighter::highlightLyricCues(const QString &text, int startOffset) {
 
     // 5. Parenthetical ad-libs "(humm)", "(yeah, yeah)", "(shhh)" -> italic subdued layer.
     QTextCharFormat adlibFmt;
-    adlibFmt.setForeground(muted);
+    adlibFmt.setForeground(ink(m_theme, 0.45));
     adlibFmt.setFontItalic(true);
     static const QRegularExpression adlibRe(QStringLiteral("\\([^)\\n]+\\)"));
     for (auto it = adlibRe.globalMatch(slice); it.hasNext();) {
@@ -336,11 +348,8 @@ void RapHighlighter::highlightLyricCues(const QString &text, int startOffset) {
 
     // 6. Voice directives like [VOZ SECA], [SILÊNCIO -> DROP REFRÃO 2].
     QTextCharFormat dirFmt;
-    dirFmt.setForeground(red);
+    dirFmt.setForeground(ink(m_theme, 0.85));
     dirFmt.setFontWeight(QFont::Bold);
-    QColor dirBg = red;
-    dirBg.setAlpha(light ? 30 : 40);
-    dirFmt.setBackground(dirBg);
     static const QRegularExpression dirRe(
         QStringLiteral("\\[(?:VOZ SECA|SILÊNCIO|SILENCIO|CORTE TOTAL|DEIXE O BEAT|[0-9]+\\s+tempo)[^\\]]*\\]"));
     for (auto it = dirRe.globalMatch(slice); it.hasNext();) {

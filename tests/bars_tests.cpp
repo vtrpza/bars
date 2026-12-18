@@ -1,10 +1,13 @@
 #include <QDir>
 #include <QFile>
+#include <QAbstractTextDocumentLayout>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QPainter>
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -15,7 +18,10 @@
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextCharFormat>
 #include <QTextDocument>
+#include <QTextLayout>
 #include <QtTest>
 #include <algorithm>
 
@@ -23,6 +29,7 @@
 #include "filepicker.h"
 #include "gutteritem.h"
 #include "phonetics.h"
+#include "raphighlighter.h"
 #include "structureplan.h"
 #include "theme.h"
 #include "translator.h"
@@ -49,6 +56,21 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
             return found;
     }
     return nullptr;
+}
+
+QTextCharFormat formatAt(QTextDocument *doc, int line, int column) {
+    if (!doc)
+        return {};
+    const QTextBlock block = doc->findBlockByNumber(line);
+    if (!block.isValid() || !block.layout())
+        return {};
+    const auto formats = block.layout()->formats();
+    QTextCharFormat result;
+    for (const QTextLayout::FormatRange &range : formats) {
+        if (column >= range.start && column < range.start + range.length)
+            result = range.format;
+    }
+    return result;
 }
 
 QList<QQuickItem *> itemsNamed(QQuickItem *from, const QString &name) {
@@ -483,6 +505,729 @@ private slots:
         }
         QVERIFY(foundAO);
         QVERIFY(foundIA);
+    }
+
+    void rapHighlighterUsesParityFormsHotFamilyDimmedAndSectionAccent() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        TextDocFixture fixture;
+        QVERIFY(fixture.isValid());
+        QTextDocument *doc = fixture.document();
+
+        const QString text = QStringLiteral(
+            "[SEÇÃO 1]\n"
+            "Guia : CONta fechada no carro, // nós nem passa recado\n"
+            "Guia : // NAda emprestado no braço, // tudo pago calado\n"
+            "Guia : tenta ler minha cena, mas perdeu a saída\n"
+            "[SEÇÃO 2]\n"
+            "Guia : outra linha qualquer\n");
+        doc->setPlainText(text);
+        const auto analysis = Phonetics::analyzeDocument(text, 125);
+
+        int evenLine = -1, evenColumn = -1;
+        int oddLine = -1, oddColumn = -1;
+        for (int li = 0; li < analysis.lines.size(); ++li) {
+            const auto &la = analysis.lines.at(li);
+            if (la.kind != Phonetics::LineKind::Lyric)
+                continue;
+            for (const auto &token : la.tokens) {
+                if (token.colorSlot < 0 || token.length <= 0)
+                    continue;
+                const int column = token.start + std::min(1, token.length - 1);
+                if (token.colorSlot % 2 == 0 && evenLine < 0) {
+                    evenLine = li;
+                    evenColumn = column;
+                } else if (token.colorSlot % 2 == 1 && oddLine < 0) {
+                    oddLine = li;
+                    oddColumn = column;
+                }
+            }
+        }
+        QVERIFY2(evenLine >= 0, "expected an even rhyme family token");
+        QVERIFY2(oddLine >= 0, "expected an odd rhyme family token");
+
+        RapHighlighter highlighter(doc, &theme);
+        highlighter.setAnalysis(analysis);
+        highlighter.setCursorPosition(0, 0);
+
+        const QTextCharFormat evenNormal = formatAt(doc, evenLine, evenColumn);
+        QCOMPARE(evenNormal.underlineStyle(), QTextCharFormat::SingleUnderline);
+        QVERIFY(qAbs(evenNormal.underlineColor().alphaF() - 0.55) < 0.02);
+        QCOMPARE(evenNormal.background().style(), Qt::SolidPattern);
+        QVERIFY(qAbs(evenNormal.background().color().alphaF() - 0.055) < 0.02);
+        QCOMPARE(evenNormal.fontWeight(), static_cast<int>(QFont::Normal));
+        QVERIFY(qAbs(evenNormal.foreground().color().alphaF() - 1.0) < 0.02);
+
+        const QTextCharFormat oddNormal = formatAt(doc, oddLine, oddColumn);
+        QCOMPARE(oddNormal.underlineStyle(), QTextCharFormat::DotLine);
+        QVERIFY(qAbs(oddNormal.underlineColor().alphaF() - 0.55) < 0.02);
+        QCOMPARE(oddNormal.background().style(), Qt::NoBrush);
+        QCOMPARE(oddNormal.fontWeight(), static_cast<int>(QFont::Normal));
+
+        // Cursor word's family is hot: wash .11 (even only) and underline .75.
+        highlighter.setCursorPosition(evenLine, evenColumn);
+        const QTextCharFormat evenHot = formatAt(doc, evenLine, evenColumn);
+        QVERIFY(qAbs(evenHot.background().color().alphaF() - 0.11) < 0.02);
+        QVERIFY(qAbs(evenHot.underlineColor().alphaF() - 0.75) < 0.02);
+
+        highlighter.setCursorPosition(oddLine, oddColumn);
+        const QTextCharFormat oddHot = formatAt(doc, oddLine, oddColumn);
+        QCOMPARE(oddHot.underlineStyle(), QTextCharFormat::DotLine);
+        QCOMPARE(oddHot.background().style(), Qt::NoBrush);
+        QVERIFY(qAbs(oddHot.underlineColor().alphaF() - 0.75) < 0.02);
+
+        // Dimmed stencil split uses ink72 word colour while keeping the marks.
+        highlighter.setCursorPosition(0, 0);
+        highlighter.setDimmed(true);
+        const QTextCharFormat evenDimmed = formatAt(doc, evenLine, evenColumn);
+        QVERIFY(qAbs(evenDimmed.foreground().color().alphaF() - 0.72) < 0.02);
+        QVERIFY(qAbs(evenDimmed.background().color().alphaF() - 0.055) < 0.02);
+        QVERIFY(qAbs(evenDimmed.underlineColor().alphaF() - 0.55) < 0.02);
+        highlighter.setDimmed(false);
+
+        // Section containing the cursor line is accent; other sections are ink72.
+        highlighter.setCursorPosition(1, 0);
+        const QTextCharFormat activeSection = formatAt(doc, 0, 0);
+        QCOMPARE(activeSection.foreground().color(), theme.accent());
+        QCOMPARE(activeSection.background().style(), Qt::NoBrush);
+        QVERIFY(qAbs(activeSection.fontPointSize() - 7.9) < 0.05);
+        QCOMPARE(activeSection.fontWeight(), 600);
+        QVERIFY(qAbs(activeSection.fontLetterSpacing() - 118.0) < 0.5);
+
+        const QTextCharFormat inactiveSection = formatAt(doc, 4, 0);
+        QCOMPARE(inactiveSection.foreground().color().rgb(), theme.foreground().rgb());
+        QVERIFY(qAbs(inactiveSection.foreground().color().alphaF() - 0.72) < 0.02);
+        QCOMPARE(inactiveSection.fontWeight(), 600);
+        QVERIFY(qAbs(inactiveSection.fontPointSize() - 7.9) < 0.05);
+        QVERIFY(qAbs(inactiveSection.fontLetterSpacing() - 118.0) < 0.5);
+
+        // Clean mode keeps no formats.
+        highlighter.setMode(RapHighlighter::CleanMode);
+        const QTextCharFormat clean = formatAt(doc, evenLine, evenColumn);
+        QCOMPARE(clean.underlineStyle(), QTextCharFormat::NoUnderline);
+        QCOMPARE(clean.background().style(), Qt::NoBrush);
+    }
+
+    void gutterDrawsSyllableCountsTickAndEmptyLines() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        TextDocFixture fixture;
+        QVERIFY(fixture.isValid());
+        QTextDocument *doc = fixture.document();
+        doc->setPlainText(QStringLiteral("primeira linha\n\nterceira linha"));
+
+        QVariantList metrics;
+        metrics << QVariantMap{{QStringLiteral("syllables"), 12}, {QStringLiteral("density"), 2}};
+        metrics << QVariantMap{{QStringLiteral("syllables"), 0}, {QStringLiteral("density"), 0}};
+        metrics << QVariantMap{{QStringLiteral("syllables"), 13}, {QStringLiteral("density"), 3}};
+
+        GutterItem gutter;
+        gutter.setDocument(fixture.quickDocument());
+        gutter.setThemeObject(&theme);
+        gutter.setLineMetrics(metrics);
+        gutter.setFontSize(19);
+        gutter.setLineHeight(34);
+        gutter.setTopPadding(0);
+        gutter.setContentY(0);
+        gutter.setCursorLine(0);
+        gutter.setWidth(30);
+        gutter.setHeight(220);
+
+        auto rowRect = [&](int line, qreal *top, qreal *height) {
+            const QTextBlock block = doc->findBlockByNumber(line);
+            const QRectF br = doc->documentLayout()->blockBoundingRect(block);
+            if (br.height() > 0.5) {
+                *top = br.top();
+                *height = br.height();
+            } else {
+                *top = line * 34.0;
+                *height = 34.0;
+            }
+        };
+        auto render = [&]() {
+            QImage image(30, 220, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            gutter.paint(&painter);
+            painter.end();
+            return image;
+        };
+        auto hasInk = [](const QImage &image, int x0, int y0, int x1, int y1) {
+            const int left = std::max(0, x0);
+            const int top = std::max(0, y0);
+            const int right = std::min(image.width(), x1);
+            const int bottom = std::min(image.height(), y1);
+            for (int y = top; y < bottom; ++y)
+                for (int x = left; x < right; ++x)
+                    if (image.pixelColor(x, y).alpha() > 0)
+                        return true;
+            return false;
+        };
+
+        qreal top0 = 0, height0 = 0, top1 = 0, height1 = 0, top2 = 0, height2 = 0;
+        rowRect(0, &top0, &height0);
+        rowRect(1, &top1, &height1);
+        rowRect(2, &top2, &height2);
+
+        // Cursor on line 0: right-aligned count on lines 0 and 2, empty line 1 blank.
+        const QImage image0 = render();
+        QVERIFY(hasInk(image0, 8, int(top0), 30, int(top0 + height0)));
+        QVERIFY(!hasInk(image0, 0, int(top1), 30, int(top1 + height1)));
+        QVERIFY(hasInk(image0, 8, int(top2), 30, int(top2 + height2)));
+        // Accent tick at the outer (left) edge of the cursor block.
+        QVERIFY(hasInk(image0, 0, int(top0), 2, int(top0 + height0)));
+
+        // Cursor on the empty line: no count, but the accent tick is still drawn there.
+        gutter.setCursorLine(1);
+        const QImage image1 = render();
+        QVERIFY(!hasInk(image1, 4, int(top1), 30, int(top1 + height1)));
+        QVERIFY(hasInk(image1, 0, int(top1), 2, int(top1 + height1)));
+        QVERIFY(!hasInk(image1, 0, int(top0), 2, int(top0 + height0)));
+
+        // RTL mirrors the tick to the outer (right) edge and aligns the count to the text side.
+        gutter.setCursorLine(0);
+        gutter.setRightToLeft(true);
+        const QImage imageRtl = render();
+        QVERIFY(hasInk(imageRtl, 28, int(top0), 30, int(top0 + height0)));
+        QVERIFY(hasInk(imageRtl, 4, int(top0), 20, int(top0 + height0)));
+        QVERIFY(!hasInk(imageRtl, 0, int(top0), 2, int(top0 + height0)));
+    }
+
+    void backendZoomUsesNadaLyricScale() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        QCOMPARE(backend.fontSize(), 19);
+        for (int i = 0; i < 40; ++i)
+            backend.zoomIn();
+        QCOMPARE(backend.fontSize(), 32);
+        for (int i = 0; i < 40; ++i)
+            backend.zoomOut();
+        QCOMPARE(backend.fontSize(), 14);
+        backend.resetZoom();
+        QCOMPARE(backend.fontSize(), 19);
+    }
+
+    void nadaQmlLeavesLoadWithoutWarnings() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        const QString url = QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        backend.player()->setTrackUrl(url);
+
+        QQmlEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+
+        const QStringList files{
+            QStringLiteral("NadaTokens.qml"),
+            QStringLiteral("NadaStatusLine.qml"),
+            QStringLiteral("NadaBpmPopover.qml"),
+            QStringLiteral("NadaMapPanel.qml"),
+            QStringLiteral("NadaInspector.qml"),
+            QStringLiteral("NadaTransportPanel.qml"),
+            QStringLiteral("NadaStencilPane.qml"),
+            QStringLiteral("NadaHelpOverlay.qml"),
+            QStringLiteral("NadaConfirmDialog.qml"),
+        };
+        for (const QString &name : files) {
+            QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/") + name));
+            QVERIFY2(!component.isError(), qPrintable(name + ": " + component.errorString()));
+            QScopedPointer<QObject> object;
+            if (name == QLatin1String("NadaTransportPanel.qml")) {
+                object.reset(component.createWithInitialProperties(
+                    {{QStringLiteral("ytPlayer"), QVariant::fromValue(static_cast<QObject *>(backend.player()))}}));
+            } else {
+                object.reset(component.create());
+            }
+            QVERIFY2(object, qPrintable(name + ": " + component.errorString()));
+            if (name == QLatin1String("NadaHelpOverlay.qml")) {
+                QCOMPARE(object->objectName(), QStringLiteral("help"));
+                QVariant returned;
+                QMetaObject::invokeMethod(object.data(), "rows", Q_RETURN_ARG(QVariant, returned));
+                const QVariantList rows = returned.toList();
+                QCOMPARE(rows.size(), 26);
+                QCOMPARE(rows.first().toMap().value(QStringLiteral("group")).toString(),
+                         QStringLiteral("File"));
+            } else if (name == QLatin1String("NadaTransportPanel.qml")) {
+                QCOMPARE(object->objectName(), QStringLiteral("transportStrip"));
+                auto *field = object->findChild<QObject *>(QStringLiteral("trackUrlField"));
+                QVERIFY(field);
+                QCOMPARE(field->property("text").toString(), url);
+            }
+        }
+        QCoreApplication::processEvents();
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void nadaTransportPanelControlsPlayer() {
+        FakePlayerEnv env;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        const QString url = QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        backend.player()->setTrackUrl(url);
+
+        QQmlEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+
+        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/NadaTransportPanel.qml")));
+        QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+        QQuickItem *strip = qobject_cast<QQuickItem *>(component.createWithInitialProperties(
+            {{QStringLiteral("ytPlayer"), QVariant::fromValue(static_cast<QObject *>(backend.player()))}}));
+        QVERIFY(strip);
+
+        QQuickWindow window;
+        window.resize(1100, 620);
+        strip->setParentItem(window.contentItem());
+        strip->setX(0);
+        strip->setY(500);
+        strip->setWidth(1100);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        QCoreApplication::processEvents();
+
+        auto *field = item(strip, QStringLiteral("trackUrlField"));
+        QVERIFY(field);
+        QCOMPARE(field->property("text").toString(), url);
+        auto *playButton = item(strip, QStringLiteral("playPauseButton"));
+        QVERIFY(playButton);
+        QCOMPARE(playButton->property("text").toString(), QStringLiteral("Play"));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(playButton));
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("playing"));
+        QTRY_COMPARE(playButton->property("text").toString(), QStringLiteral("Pause"));
+
+        auto *seekSlider = item(strip, QStringLiteral("seekSlider"));
+        QVERIFY(seekSlider);
+        QTRY_VERIFY(seekSlider->isEnabled());
+        QVERIFY(seekSlider->width() >= 140);
+        const int durationMs = backend.player()->durationMs();
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(playButton));
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("paused"));
+        const QPoint seekPress = seekSlider->mapToScene(
+            QPointF(seekSlider->width() * 0.5, seekSlider->height() / 2)).toPoint();
+        const QPoint seekMove = seekSlider->mapToScene(
+            QPointF(seekSlider->width() * 0.6, seekSlider->height() / 2)).toPoint();
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, seekPress);
+        QTRY_VERIFY(seekSlider->property("pressed").toBool());
+        QTest::mouseMove(&window, seekMove);
+        QTRY_VERIFY(strip->property("dragMs").toDouble() > durationMs * 0.20);
+        const int dragTargetMs = qRound(strip->property("dragMs").toDouble());
+        auto *positionLabel = item(strip, QStringLiteral("positionLabel"));
+        QVERIFY(positionLabel);
+        const int previewSeconds = dragTargetMs / 1000;
+        QTRY_COMPARE(positionLabel->property("text").toString(),
+                     QStringLiteral("%1:%2").arg(previewSeconds / 60)
+                         .arg(previewSeconds % 60, 2, 10, QLatin1Char('0')));
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, seekMove);
+        QTRY_COMPARE(backend.player()->positionMs(), std::clamp(dragTargetMs, 0, durationMs));
+
+        auto *volumeSlider = item(strip, QStringLiteral("volumeSlider"));
+        QVERIFY(volumeSlider);
+        QVERIFY(volumeSlider->width() >= 70);
+        const QPoint volumePress = volumeSlider->mapToScene(
+            QPointF(volumeSlider->width() * 0.2, volumeSlider->height() / 2)).toPoint();
+        const QPoint volumeMove = volumeSlider->mapToScene(
+            QPointF(volumeSlider->width() * 0.6, volumeSlider->height() / 2)).toPoint();
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, volumePress);
+        QTest::mouseMove(&window, volumeMove);
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, volumeMove);
+        QTRY_VERIFY(backend.player()->volume() > 0 && backend.player()->volume() < 100);
+        auto *loopButton = item(strip, QStringLiteral("loopButton"));
+        QVERIFY(loopButton);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(loopButton));
+        QTRY_VERIFY(backend.player()->loopEnabled());
+        QVERIFY(loopButton->property("checked").toBool());
+
+        const QString urlAfter = field->property("text").toString();
+        QCOMPARE(urlAfter, url);
+        auto *clearButton = item(strip, QStringLiteral("trackUrlClearButton"));
+        QVERIFY(clearButton);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(clearButton));
+        QTRY_COMPARE(field->property("text").toString(), QString());
+        QTRY_COMPARE(backend.player()->trackUrl(), QString());
+
+        QVERIFY(!backend.player()->playUrl(QStringLiteral("not a link")));
+        QTRY_VERIFY(!backend.player()->playerError().isEmpty());
+        QTRY_COMPARE(qRound(strip->height()), 84);
+        auto *errorLabel = item(strip, QStringLiteral("transportError"));
+        QVERIFY(errorLabel);
+        QVERIFY(errorLabel->isVisible());
+        auto *dismiss = item(strip, QStringLiteral("transportErrorDismiss"));
+        QVERIFY(dismiss);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(dismiss));
+        QTRY_COMPARE(backend.player()->playerError(), QString());
+        QTRY_COMPARE(qRound(strip->height()), 56);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        delete strip;
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void nadaOverlayFocusContracts() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        QQmlEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+
+        QQuickWindow window;
+        window.resize(900, 640);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+
+        // Confirm dialog: initial focus Save, Tab cycles, Enter/Esc signal.
+        QQmlComponent dialogComponent(&engine, QUrl(QStringLiteral("qrc:/NadaConfirmDialog.qml")));
+        QVERIFY2(!dialogComponent.isError(), qPrintable(dialogComponent.errorString()));
+        QQuickItem *dialog = qobject_cast<QQuickItem *>(dialogComponent.create());
+        QVERIFY(dialog);
+        dialog->setParentItem(window.contentItem());
+        auto *cancel = item(dialog, QStringLiteral("discardCancel"));
+        auto *discard = item(dialog, QStringLiteral("discardDiscard"));
+        auto *save = item(dialog, QStringLiteral("discardSave"));
+        QVERIFY(cancel && discard && save);
+        QTRY_VERIFY(save->hasActiveFocus());
+        QSignalSpy accepted(dialog, SIGNAL(accepted()));
+        QSignalSpy cancelled(dialog, SIGNAL(cancelled()));
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QTRY_VERIFY(cancel->hasActiveFocus());
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QTRY_VERIFY(discard->hasActiveFocus());
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QTRY_VERIFY(save->hasActiveFocus());
+        QTest::keyClick(&window, Qt::Key_Return);
+        QTRY_COMPARE(accepted.count(), 1);
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QTRY_COMPARE(cancelled.count(), 1);
+        delete dialog;
+
+        // BPM popover: minus has focus, arrows adjust, Space toggles pulse.
+        QQmlComponent popoverComponent(&engine, QUrl(QStringLiteral("qrc:/NadaBpmPopover.qml")));
+        QVERIFY2(!popoverComponent.isError(), qPrintable(popoverComponent.errorString()));
+        QQuickItem *popover = qobject_cast<QQuickItem *>(popoverComponent.create());
+        QVERIFY(popover);
+        popover->setParentItem(window.contentItem());
+        auto *minus = item(popover, QStringLiteral("bpmPopoverMinus"));
+        auto *pulse = item(popover, QStringLiteral("pulseToggle"));
+        QVERIFY(minus && pulse);
+        QTRY_VERIFY(minus->hasActiveFocus());
+        QSignalSpy adjustSpy(popover, SIGNAL(adjust(int)));
+        QSignalSpy pulseSpy(popover, SIGNAL(pulseToggled()));
+        QTest::keyClick(&window, Qt::Key_Up);
+        QTRY_COMPARE(adjustSpy.count(), 1);
+        QTest::keyClick(&window, Qt::Key_Down);
+        QTRY_COMPARE(adjustSpy.count(), 2);
+        pulse->forceActiveFocus();
+        QTRY_VERIFY(pulse->hasActiveFocus());
+        QTest::keyClick(&window, Qt::Key_Space);
+        QTRY_COMPARE(pulseSpy.count(), 1);
+        delete popover;
+
+        // Stencil: opening does not steal focus; clicking the text focuses it; Esc closes.
+        QQuickItem editor;
+        editor.setParentItem(window.contentItem());
+        editor.setWidth(200);
+        editor.setHeight(200);
+        editor.setFocus(true);
+        editor.forceActiveFocus();
+        QTRY_VERIFY(editor.hasActiveFocus());
+
+        QQmlComponent stencilComponent(&engine, QUrl(QStringLiteral("qrc:/NadaStencilPane.qml")));
+        QVERIFY2(!stencilComponent.isError(), qPrintable(stencilComponent.errorString()));
+        QQuickItem *stencil = qobject_cast<QQuickItem *>(stencilComponent.create());
+        QVERIFY(stencil);
+        stencil->setParentItem(window.contentItem());
+        QCoreApplication::processEvents();
+        QVERIFY(editor.hasActiveFocus());
+        auto *stencilEdit = item(stencil, QStringLiteral("stencilEdit"));
+        QVERIFY(stencilEdit);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(stencilEdit));
+        QTRY_VERIFY(stencilEdit->hasActiveFocus());
+        QSignalSpy escapeSpy(stencil, SIGNAL(escapeRequested()));
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QTRY_COMPARE(escapeSpy.count(), 1);
+        delete stencil;
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void nadaStatusLineAndMapPanelInteractions() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        QQmlEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+
+        QQuickWindow window;
+        window.resize(820, 300);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+
+        QQmlComponent statusComponent(&engine, QUrl(QStringLiteral("qrc:/NadaStatusLine.qml")));
+        QVERIFY2(!statusComponent.isError(), qPrintable(statusComponent.errorString()));
+        QQuickItem *status = qobject_cast<QQuickItem *>(statusComponent.create());
+        QVERIFY(status);
+        status->setParentItem(window.contentItem());
+        status->setY(0);
+        status->setProperty("width", 820);
+        status->setProperty("fileName", "fita.txt");
+        status->setProperty("dirty", true);
+        status->setProperty("hasPlan", true);
+        status->setProperty("sectionLabel", "Verso 1");
+        status->setProperty("sectionCount", "6/8");
+        status->setProperty("excessBars", 2);
+        status->setProperty("lineCol", "Ln 1, Col 1");
+        status->setProperty("bpmText", "92 BPM");
+        status->setProperty("modeText", "Rhymes");
+        status->setProperty("showMode", true);
+        status->setProperty("hasTrack", true);
+        status->setProperty("positionText", "1:24");
+        status->setProperty("durationText", "3:07");
+        status->setProperty("seekRatio", 0.45);
+        status->setProperty("seekEnabled", true);
+        status->setProperty("pulseRunning", true);
+        status->setProperty("currentBeat", 2);
+        status->setProperty("savedFlash", true);
+        QCoreApplication::processEvents();
+
+        auto *fileName = item(status, QStringLiteral("nadaFileName"));
+        auto *sectionCount = item(status, QStringLiteral("nadaSectionCount"));
+        auto *time = item(status, QStringLiteral("nadaTime"));
+        QVERIFY(fileName && sectionCount && time);
+        QVERIFY(fileName->property("text").toString().startsWith(QStringLiteral("fita.txt")));
+        QVERIFY(fileName->property("text").toString().contains(QStringLiteral("●")));
+        QCOMPARE(sectionCount->property("text").toString(), QStringLiteral("6/8 bars +2"));
+        QVERIFY(time->property("text").toString().contains(QStringLiteral("1:24")));
+        QVERIFY(time->property("text").toString().contains(QStringLiteral("3:07")));
+
+        QSignalSpy seekPressed(status, SIGNAL(seekPressed(double)));
+        QSignalSpy seekMoved(status, SIGNAL(seekMoved(double)));
+        QSignalSpy seekReleased(status, SIGNAL(seekReleased(double)));
+        QVERIFY(seekPressed.isValid() && seekMoved.isValid() && seekReleased.isValid());
+        const QPoint pressPoint(205, 6);
+        const QPoint movePoint(615, 6);
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, pressPoint);
+        QTRY_COMPARE(seekPressed.count(), 1);
+        QVERIFY(qAbs(seekPressed.first().first().toDouble() - 0.25) < 0.02);
+        QTest::mouseMove(&window, movePoint);
+        QTRY_VERIFY(seekMoved.count() >= 1);
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, movePoint);
+        QTRY_COMPARE(seekReleased.count(), 1);
+        QVERIFY(qAbs(seekReleased.first().first().toDouble() - 0.75) < 0.02);
+
+        QSignalSpy bpmSpy(status, SIGNAL(bpmClicked()));
+        auto *bpm = item(status, QStringLiteral("nadaBpmChip"));
+        QVERIFY(bpm);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(bpm));
+        QTRY_COMPARE(bpmSpy.count(), 1);
+
+        QSignalSpy playSpy(status, SIGNAL(playClicked()));
+        auto *play = item(status, QStringLiteral("nadaPlayState"));
+        QVERIFY(play);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(play));
+        QTRY_COMPARE(playSpy.count(), 1);
+
+        QSignalSpy timeSpy(status, SIGNAL(timeClicked()));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(time));
+        QTRY_COMPARE(timeSpy.count(), 1);
+
+        status->setProperty("planErrorText", "bad plan");
+        QTRY_VERIFY(item(status, QStringLiteral("errorText"))->isVisible());
+        QVERIFY(item(status, QStringLiteral("errorText"))->property("text").toString().contains("bad plan"));
+        QVERIFY(!item(status, QStringLiteral("nadaSection"))->isVisible());
+        QSignalSpy clearPlanSpy(status, SIGNAL(clearPlanError()));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                          itemCenter(item(status, QStringLiteral("errorDismissButton"))));
+        QTRY_COMPARE(clearPlanSpy.count(), 1);
+        status->setProperty("planErrorText", "");
+
+        status->setProperty("playerErrorText", "broken");
+        QTRY_VERIFY(item(status, QStringLiteral("nadaTransportError"))->isVisible());
+        QVERIFY(!time->isVisible());
+        QSignalSpy clearPlayerSpy(status, SIGNAL(clearPlayerError()));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                          itemCenter(item(status, QStringLiteral("nadaTransportErrorDismiss"))));
+        QTRY_COMPARE(clearPlayerSpy.count(), 1);
+        status->setProperty("playerErrorText", "");
+        delete status;
+
+        // Map panel: active focus, arrow navigation, activation and tab order.
+        QVariantList sections;
+        sections << QVariantMap{{"label", "Intro"}, {"targetBars", 2}, {"filledBars", 2},
+                                {"state", "complete"}, {"active", true}}
+                 << QVariantMap{{"label", "Verso"}, {"targetBars", 4}, {"filledBars", 1},
+                                {"state", "in_progress"}, {"active", false}};
+        QQmlComponent mapComponent(&engine, QUrl(QStringLiteral("qrc:/NadaMapPanel.qml")));
+        QVERIFY2(!mapComponent.isError(), qPrintable(mapComponent.errorString()));
+        QQuickItem *map = qobject_cast<QQuickItem *>(mapComponent.create());
+        QVERIFY(map);
+        map->setParentItem(window.contentItem());
+        map->setY(100);
+        map->setProperty("width", 820);
+        map->setProperty("model", sections);
+        map->setProperty("activeIndex", 0);
+        map->setProperty("hasPlan", true);
+        QCoreApplication::processEvents();
+        QMetaObject::invokeMethod(map, "focusActive");
+        QList<QQuickItem *> entries = songMapEntries(map);
+        QTRY_VERIFY(entries.size() == 2);
+        QTRY_VERIFY(entries.at(0)->hasActiveFocus());
+        QTest::keyClick(&window, Qt::Key_Right);
+        QTRY_VERIFY(entries.at(1)->hasActiveFocus());
+        QSignalSpy activated(map, SIGNAL(sectionActivated(int)));
+        QTest::keyClick(&window, Qt::Key_Return);
+        QTRY_COMPARE(activated.count(), 1);
+        QCOMPARE(activated.first().first().toInt(), 1);
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QTRY_VERIFY(item(map, QStringLiteral("loadPlanButton"))->hasActiveFocus());
+        QTest::keyClick(&window, Qt::Key_Tab);
+        QTRY_VERIFY(item(map, QStringLiteral("clearPlanButton"))->hasActiveFocus());
+        delete map;
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void nadaInspectorInteractions() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        QQmlEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+
+        QQuickWindow window;
+        window.resize(820, 560);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+
+        QVariantList families;
+        QVariantMap familyEven;
+        familyEven.insert("key", "a-o");
+        familyEven.insert("display", "Á-O");
+        familyEven.insert("count", 6);
+        familyEven.insert("words", QStringList{"fechado", "gelado"});
+        familyEven.insert("colorSlot", 0);
+        QVariantMap familyOdd;
+        familyOdd.insert("key", "i-a");
+        familyOdd.insert("display", "Í-A");
+        familyOdd.insert("count", 3);
+        familyOdd.insert("words", QStringList{"saída", "rotina"});
+        familyOdd.insert("colorSlot", 1);
+        families << familyEven << familyOdd;
+        QVariantList bank;
+        bank << "calado" << "gelado";
+
+        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/NadaInspector.qml")));
+        QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+        QQuickItem *inspector = qobject_cast<QQuickItem *>(component.createWithInitialProperties({
+            {"syllables", 12}, {"density", 2}, {"densityLabel", "Conversational"},
+            {"textureLabel", "Balanced"}, {"plosives", 4}, {"liquids", 6},
+            {"focusWord", "gelado"}, {"focusSyllables", 3},
+            {"families", QVariant::fromValue(families)},
+            {"bank", QVariant::fromValue(bank)},
+            {"activeFamily", "Á-O"}
+        }));
+        QVERIFY(inspector);
+        inspector->setParentItem(window.contentItem());
+        inspector->setHeight(520);
+        QCoreApplication::processEvents();
+
+        QCOMPARE(item(inspector, "activeSyllables")->property("text").toString(), QStringLiteral("12"));
+        QCOMPARE(item(inspector, "inspectorDensity")->property("text").toString(),
+                 QStringLiteral("Conversational"));
+        QCOMPARE(item(inspector, "inspectorFocus")->property("text").toString(),
+                 QStringLiteral("Focus: gelado (3 syl)"));
+        QList<QQuickItem *> chips = itemsNamed(inspector, QStringLiteral("inspectorChip"));
+        QTRY_COMPARE(chips.size(), 2);
+        QSignalSpy chosen(inspector, SIGNAL(wordChosen(QString)));
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(chips.at(0)));
+        QTRY_COMPARE(chosen.count(), 1);
+        QCOMPARE(chosen.first().first().toString(), QStringLiteral("calado"));
+        QSignalSpy escaped(inspector, SIGNAL(escapeRequested()));
+        auto *close = item(inspector, QStringLiteral("inspectorClose"));
+        QVERIFY(close);
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, itemCenter(close));
+        QTRY_COMPARE(escaped.count(), 1);
+
+        delete inspector;
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
     }
 
     void backendSavesAtomicallyAndBuildsTraceStencil() {

@@ -2,6 +2,15 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="TransportStrip.qml">TransportStrip.qml</file>
+        <file alias="NadaTokens.qml">NadaTokens.qml</file>
+        <file alias="NadaStatusLine.qml">NadaStatusLine.qml</file>
+        <file alias="NadaBpmPopover.qml">NadaBpmPopover.qml</file>
+        <file alias="NadaMapPanel.qml">NadaMapPanel.qml</file>
+        <file alias="NadaInspector.qml">NadaInspector.qml</file>
+        <file alias="NadaTransportPanel.qml">NadaTransportPanel.qml</file>
+        <file alias="NadaStencilPane.qml">NadaStencilPane.qml</file>
+        <file alias="NadaHelpOverlay.qml">NadaHelpOverlay.qml</file>
+        <file alias="NadaConfirmDialog.qml">NadaConfirmDialog.qml</file>
         <file alias="bars.svg">../share/bars.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/pt-BR.json">i18n/pt-BR.json</file>
