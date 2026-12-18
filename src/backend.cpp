@@ -208,7 +208,9 @@ bool Backend::openPath(const QString &path) {
         setError(sidecarError);
 
     runAnalysis();
-    if (m_analysis.detectedBpm > 0)
+    if (sidecarLoaded && nextPlan.bpm > 0)
+        setBpm(nextPlan.bpm);
+    else if (m_analysis.detectedBpm > 0)
         setBpm(m_analysis.detectedBpm);
     return true;
 }
@@ -344,6 +346,8 @@ bool Backend::loadPlan(const QString &path) {
     replacePlan(parsed.plan, QFileInfo(path).absoluteFilePath());
     m_player->setTrackUrl(parsed.plan.youtube);
     rebuildSongMap();
+    if (parsed.plan.bpm > 0)
+        setBpm(parsed.plan.bpm);
     return true;
 }
 

@@ -84,6 +84,7 @@ public:
 
     bool inspectorOpen() const { return m_inspectorOpen; }
     int bpm() const { return m_bpm; }
+    int metronomeIntervalMs() const { return m_metronomeTimer.interval(); }
     QString detectedKey() const { return m_analysis.detectedKey; }
     bool metronomeRunning() const { return m_metronomeRunning; }
     int currentBeat() const { return m_currentBeat; }

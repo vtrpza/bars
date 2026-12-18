@@ -4388,6 +4388,88 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void nadaPlanBpmUpdatesChipAndOpenPopoverLive() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        const QString lyricsPath = dir.filePath(QStringLiteral("live.txt"));
+        QVERIFY(write(lyricsPath, "linha um\nlinha dois\n"));
+        QVERIFY(backend.openPath(lyricsPath));
+        const QString planPath = dir.filePath(QStringLiteral("live.bars.json"));
+        QVERIFY(write(planPath, R"({"schema":"bars.structure-plan/v1","title":"Live","bpm":92,"sections":[{"label":"Verso","kind":"verse","bars":2}]})"));
+        const QString badPath = dir.filePath(QStringLiteral("bad.bars.json"));
+        QVERIFY(write(badPath, R"({"schema":"bars.structure-plan/v1","title":"Bad","bpm":300,"sections":[{"label":"Verso","kind":"verse","bars":2}]})"));
+        QFile planFileBefore(planPath);
+        QVERIFY(planFileBefore.open(QIODevice::ReadOnly));
+        const QByteArray planBytesBefore = planFileBefore.readAll();
+        planFileBefore.close();
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *status = item(window->contentItem(), "nadaStatusLine");
+        auto *editor = item(window->contentItem(), "editor");
+        auto *popover = item(window->contentItem(), "nadaBpmPopover");
+        QVERIFY(status && editor && popover);
+        auto *chip = item(status, "nadaBpmChip");
+        auto *minus = item(popover, "bpmPopoverMinus");
+        auto *value = item(popover, "bpmPopoverValue");
+        QVERIFY(chip && minus && value);
+        editor->forceActiveFocus();
+        QTRY_VERIFY(editor->hasActiveFocus());
+
+        QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+        QTRY_COMPARE(window->property("activeOverlay").toString(), QStringLiteral("bpm"));
+        QTRY_VERIFY(minus->hasActiveFocus());
+        QTRY_COMPARE(value->property("text").toString(), QStringLiteral("125 BPM"));
+        QVERIFY(chip->property("text").toString().endsWith(QStringLiteral("125 BPM")));
+
+        QVERIFY(backend.loadPlan(planPath));
+        QTRY_COMPARE(backend.bpm(), 92);
+        QTRY_COMPARE(value->property("text").toString(), QStringLiteral("92 BPM"));
+        QTRY_VERIFY(chip->property("text").toString().endsWith(QStringLiteral("92 BPM")));
+        QCOMPARE(window->property("activeOverlay").toString(), QStringLiteral("bpm"));
+        QTRY_VERIFY(minus->hasActiveFocus());
+        QVERIFY(!backend.dirty());
+        QCOMPARE(backend.filePath(), QFileInfo(lyricsPath).absoluteFilePath());
+
+        // Invalid load while popover is open leaves BPM, popover and focus untouched.
+        QVERIFY(!backend.loadPlan(badPath));
+        QTRY_VERIFY(backend.errorMessage().contains(QStringLiteral("$.bpm")));
+        QCOMPARE(backend.bpm(), 92);
+        QCOMPARE(window->property("activeOverlay").toString(), QStringLiteral("bpm"));
+        QTRY_VERIFY(minus->hasActiveFocus());
+        QCOMPARE(value->property("text").toString(), QStringLiteral("92 BPM"));
+        QVERIFY(!backend.dirty());
+
+        QFile planFile(planPath);
+        QVERIFY(planFile.open(QIODevice::ReadOnly));
+        QCOMPARE(planFile.readAll(), planBytesBefore);
+        planFile.close();
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
     void windowCtrlBAndBpmPopover() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -6621,7 +6703,6 @@ private slots:
         backend.onDocumentEdited();
         QVERIFY(backend.dirty());
         const QString fileBefore = backend.filePath();
-        const int bpmBefore = backend.bpm();
         const bool metronomeBefore = backend.metronomeRunning();
         const QString loadedBefore = backend.loadedText();
 
@@ -6641,13 +6722,249 @@ private slots:
         backend.requestLoadPlan();
         QCOMPARE(backend.dirty(), true);
         QCOMPARE(backend.filePath(), fileBefore);
-        QCOMPARE(backend.bpm(), bpmBefore);
+        QCOMPARE(backend.bpm(), 200);
         QCOMPARE(backend.metronomeRunning(), metronomeBefore);
         QCOMPARE(backend.loadedText(), loadedBefore);
         QCOMPARE(textDoc->toPlainText(), QStringLiteral("base\neditada\n"));
         QCOMPARE(dirtySpy.count(), 0);
         QCOMPARE(fileSpy.count(), 0);
         QCOMPARE(reloadSpy.count(), 0);
+    }
+
+    void backendOpenSidecarWithBpmSetsEditorBpm() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        QCOMPARE(backend.bpm(), 125);
+
+        // Sidecar bpm wins over the lyric's inline 128 BPM header on open.
+        const QString lyricsA = dir.filePath(QStringLiteral("a.txt"));
+        QVERIFY(write(lyricsA, "- BPM exato : 128 BPM\n[Verso]\nlinha um\n"));
+        QVERIFY(write(lyricsA + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"A","bpm":92,"sections":[{"label":"Verso","kind":"verse","bars":2}]})"));
+        QSignalSpy bpmSpy(&backend, &Backend::bpmChanged);
+        QVERIFY(backend.openPath(lyricsA));
+        QCOMPARE(backend.bpm(), 92);
+        QCOMPARE(bpmSpy.count(), 1);
+        QVERIFY(!backend.dirty());
+
+        // Boundaries 60 and 220 are applied exactly.
+        const QString lyricsMin = dir.filePath(QStringLiteral("min.txt"));
+        QVERIFY(write(lyricsMin, "linha\n"));
+        QVERIFY(write(lyricsMin + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"Min","bpm":60,"sections":[{"label":"A","kind":"verse","bars":1}]})"));
+        QVERIFY(backend.openPath(lyricsMin));
+        QCOMPARE(backend.bpm(), 60);
+        const QString lyricsMax = dir.filePath(QStringLiteral("max.txt"));
+        QVERIFY(write(lyricsMax, "linha\n"));
+        QVERIFY(write(lyricsMax + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"Max","bpm":220,"sections":[{"label":"A","kind":"verse","bars":1}]})"));
+        QVERIFY(backend.openPath(lyricsMax));
+        QCOMPARE(backend.bpm(), 220);
+
+        // Adopting a plan whose bpm equals the current bpm emits no signal.
+        QSignalSpy sameSpy(&backend, &Backend::bpmChanged);
+        QVERIFY(backend.openPath(lyricsMax));
+        QCOMPARE(backend.bpm(), 220);
+        QCOMPARE(sameSpy.count(), 0);
+    }
+
+    void backendOpenSidecarWithoutBpmKeepsBpmAndHeaderRule() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        backend.setBpm(100);
+        const char *noBpmPlan = R"({"schema":"bars.structure-plan/v1","title":"SemBpm","sections":[{"label":"A","kind":"verse","bars":1}]})";
+
+        // Valid sidecar without bpm leaves the current BPM alone.
+        const QString bare = dir.filePath(QStringLiteral("bare.txt"));
+        QVERIFY(write(bare, "linha um\n"));
+        QVERIFY(write(bare + QStringLiteral(".bars.json"), noBpmPlan));
+        QSignalSpy spy(&backend, &Backend::bpmChanged);
+        QVERIFY(backend.openPath(bare));
+        QCOMPARE(backend.bpm(), 100);
+        QCOMPARE(spy.count(), 0);
+
+        // Carve-out: the lyric's own inline BPM header still applies when the plan has no bpm.
+        const QString header = dir.filePath(QStringLiteral("header.txt"));
+        QVERIFY(write(header, "- BPM exato : 128 BPM\nlinha\n"));
+        QVERIFY(write(header + QStringLiteral(".bars.json"), noBpmPlan));
+        QVERIFY(backend.openPath(header));
+        QCOMPARE(backend.bpm(), 128);
+
+        // No sidecar: previous BPM carries over.
+        const QString plain = dir.filePath(QStringLiteral("plain.txt"));
+        QVERIFY(write(plain, "so letra\n"));
+        QVERIFY(backend.openPath(plain));
+        QCOMPARE(backend.bpm(), 128);
+
+        // Invalid sidecar: not adopted; inline header still applies.
+        const QString badHeader = dir.filePath(QStringLiteral("badheader.txt"));
+        QVERIFY(write(badHeader, "- BPM exato : 140 BPM\nlinha\n"));
+        QVERIFY(write(badHeader + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"Bad","bpm":300,"sections":[{"label":"A","kind":"verse","bars":1}]})"));
+        QVERIFY(backend.openPath(badHeader));
+        QCOMPARE(backend.bpm(), 140);
+        QVERIFY(backend.errorMessage().contains(QStringLiteral("$.bpm")));
+        QVERIFY(!backend.hasPlan());
+
+        // Invalid sidecar without a header leaves BPM untouched.
+        const QString badBare = dir.filePath(QStringLiteral("badbare.txt"));
+        QVERIFY(write(badBare, "linha\n"));
+        QVERIFY(write(badBare + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"Bad","bpm":59,"sections":[{"label":"A","kind":"verse","bars":1}]})"));
+        QVERIFY(backend.openPath(badBare));
+        QCOMPARE(backend.bpm(), 140);
+        QVERIFY(backend.errorMessage().contains(QStringLiteral("$.bpm")));
+    }
+
+    void backendExplicitLoadPlanAppliesBpm() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        const QString lyrics = dir.filePath(QStringLiteral("letra.txt"));
+        QVERIFY(write(lyrics, "linha\n"));
+        QVERIFY(backend.openPath(lyrics));
+        QCOMPARE(backend.bpm(), 125);
+
+        const QString plan92 = dir.filePath(QStringLiteral("p92.bars.json"));
+        QVERIFY(write(plan92, R"({"schema":"bars.structure-plan/v1","title":"P92","bpm":92,"sections":[{"label":"A","kind":"verse","bars":1}]})"));
+        const QString planNoBpm = dir.filePath(QStringLiteral("pnobpm.bars.json"));
+        QVERIFY(write(planNoBpm, R"({"schema":"bars.structure-plan/v1","title":"PN","sections":[{"label":"A","kind":"verse","bars":1}]})"));
+        const QString planBad = dir.filePath(QStringLiteral("pbad.bars.json"));
+        QVERIFY(write(planBad, R"({"schema":"bars.structure-plan/v1","title":"PBad","bpm":221,"sections":[{"label":"A","kind":"verse","bars":1}]})"));
+
+        QSignalSpy spy(&backend, &Backend::bpmChanged);
+        QVERIFY(backend.loadPlan(plan92));
+        QCOMPARE(backend.bpm(), 92);
+        QCOMPARE(spy.count(), 1);
+
+        // Plan without bpm leaves BPM unchanged (never resets to 125).
+        QVERIFY(backend.loadPlan(planNoBpm));
+        QCOMPARE(backend.bpm(), 92);
+        QCOMPARE(spy.count(), 1);
+
+        // Manual override sticks through a plan without bpm...
+        backend.setBpm(150);
+        QCOMPARE(backend.bpm(), 150);
+        QVERIFY(backend.loadPlan(planNoBpm));
+        QCOMPARE(backend.bpm(), 150);
+
+        // ...and loading the same unchanged plan with bpm re-applies its bpm.
+        QVERIFY(backend.loadPlan(plan92));
+        QCOMPARE(backend.bpm(), 92);
+        backend.setBpm(100);
+        QCOMPARE(backend.bpm(), 100);
+        QVERIFY(backend.loadPlan(plan92));
+        QCOMPARE(backend.bpm(), 92);
+
+        // Invalid explicit load leaves BPM and the previous plan untouched.
+        QVERIFY(!backend.loadPlan(planBad));
+        QCOMPARE(backend.bpm(), 92);
+        QVERIFY(backend.hasPlan());
+        QCOMPARE(backend.planPath(), QFileInfo(plan92).absoluteFilePath());
+        QVERIFY(backend.errorMessage().contains(QStringLiteral("$.bpm")));
+        QVERIFY(backend.errorMessage().contains(QStringLiteral("between 60 and 220")));
+        QVERIFY(!backend.dirty());
+    }
+
+    void backendPlanBpmClearNewAndFailuresLeaveBpm() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        const QString lyrics = dir.filePath(QStringLiteral("song.txt"));
+        QVERIFY(write(lyrics, "linha\n"));
+        QVERIFY(write(lyrics + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"S","bpm":92,"sections":[{"label":"A","kind":"verse","bars":1}]})"));
+        QVERIFY(backend.openPath(lyrics));
+        QCOMPARE(backend.bpm(), 92);
+
+        QVERIFY(!backend.metronomeRunning());
+        backend.toggleMetronome();
+        QVERIFY(backend.metronomeRunning());
+        const int intervalAt92 = backend.metronomeIntervalMs();
+        QCOMPARE(intervalAt92, qRound(60000.0 / 92));
+
+        // clearPlan leaves BPM and a running pulse at the same interval.
+        backend.clearPlan();
+        QCOMPARE(backend.bpm(), 92);
+        QCOMPARE(backend.metronomeRunning(), true);
+        QCOMPARE(backend.metronomeIntervalMs(), intervalAt92);
+        QVERIFY(!backend.hasPlan());
+
+        // newDocument never resets BPM to 125 and leaves the pulse alone.
+        backend.newDocument();
+        QCOMPARE(backend.bpm(), 92);
+        QCOMPARE(backend.metronomeRunning(), true);
+        QCOMPARE(backend.metronomeIntervalMs(), intervalAt92);
+
+        // Explicit load applies bpm and retimes the running pulse.
+        const QString plan140 = dir.filePath(QStringLiteral("p140.bars.json"));
+        QVERIFY(write(plan140, R"({"schema":"bars.structure-plan/v1","title":"P","bpm":140,"sections":[{"label":"A","kind":"verse","bars":1}]})"));
+        QVERIFY(backend.loadPlan(plan140));
+        QCOMPARE(backend.bpm(), 140);
+        QCOMPARE(backend.metronomeRunning(), true);
+        QCOMPARE(backend.metronomeIntervalMs(), qRound(60000.0 / 140));
+
+        // Failed openPath leaves BPM and pulse untouched.
+        QVERIFY(!backend.openPath(dir.filePath(QStringLiteral("missing.txt"))));
+        QCOMPARE(backend.bpm(), 140);
+        QCOMPARE(backend.metronomeRunning(), true);
+        QCOMPARE(backend.metronomeIntervalMs(), qRound(60000.0 / 140));
+
+        // Opening another lyric with no sidecar carries the current BPM over.
+        const QString other = dir.filePath(QStringLiteral("other.txt"));
+        QVERIFY(write(other, "outra\n"));
+        QVERIFY(backend.openPath(other));
+        QCOMPARE(backend.bpm(), 140);
+        QCOMPARE(backend.metronomeRunning(), true);
+        backend.toggleMetronome();
+        QVERIFY(!backend.metronomeRunning());
+    }
+
+    void backendPlanBpmRetimesRunningMetronomeWithoutResettingBeat() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        const QString lyrics = dir.filePath(QStringLiteral("tick.txt"));
+        QVERIFY(write(lyrics, "linha\n"));
+        QVERIFY(backend.openPath(lyrics));
+        QCOMPARE(backend.bpm(), 125);
+        QVERIFY(!backend.metronomeRunning());
+
+        // Stopped pulse stays stopped on adoption; next start uses new BPM.
+        const QString plan200 = dir.filePath(QStringLiteral("p200.bars.json"));
+        QVERIFY(write(plan200, R"({"schema":"bars.structure-plan/v1","title":"P","bpm":200,"sections":[{"label":"A","kind":"verse","bars":1}]})"));
+        QVERIFY(backend.loadPlan(plan200));
+        QCOMPARE(backend.bpm(), 200);
+        QVERIFY(!backend.metronomeRunning());
+        backend.toggleMetronome();
+        QVERIFY(backend.metronomeRunning());
+        QCOMPARE(backend.metronomeIntervalMs(), qRound(60000.0 / 200));
+
+        // Running pulse retimes without stopping or resetting the beat count.
+        QTRY_VERIFY(backend.currentBeat() != 0);
+        const int beatBefore = backend.currentBeat();
+        const QString plan92 = dir.filePath(QStringLiteral("p92.bars.json"));
+        QVERIFY(write(plan92, R"({"schema":"bars.structure-plan/v1","title":"P","bpm":92,"sections":[{"label":"A","kind":"verse","bars":1}]})"));
+        QVERIFY(backend.loadPlan(plan92));
+        QCOMPARE(backend.bpm(), 92);
+        QVERIFY(backend.metronomeRunning());
+        QCOMPARE(backend.currentBeat(), beatBefore);
+        QCOMPARE(backend.metronomeIntervalMs(), qRound(60000.0 / 92));
+        QTRY_VERIFY(backend.currentBeat() != beatBefore);
+        backend.toggleMetronome();
+        QVERIFY(!backend.metronomeRunning());
     }
 
     void backendSectionStartPositionAndActiveTracking() {
