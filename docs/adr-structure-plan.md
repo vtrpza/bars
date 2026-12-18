@@ -1,6 +1,6 @@
 # ADR 001 — Structure plan v1 (.bars.json), song-map boundary and CLI
 
-Status: accepted for the structure-cues PoC, branch `feat/structure-cues`; amended by ADR 002 (`docs/adr-youtube-playback.md`) — optional `youtube` field, CLI success `youtube` key and the `Ctrl+L` / `Ctrl+Shift+Space` shortcuts. Product contract: `docs/poc-song-map.md`.
+Status: accepted for the structure-cues PoC, branch `feat/structure-cues`; amended by ADR 002 (`docs/adr-youtube-playback.md`) — optional `youtube` field, CLI success `youtube` key and the `Ctrl+L` / `Ctrl+Shift+Space` shortcuts. **Amended 2026-12-18** (product contract `docs/plan-bpm.md`): a plan's `bpm` sets the editor's working BPM on plan adoption — see the Update note in §4 and §9. Product contract: `docs/poc-song-map.md`.
 Machine-readable schema: `share/structure-plan.schema.json` (one-for-one with §1). Implementer cards quote this document verbatim.
 
 ## 0. Modules and dependency direction
@@ -22,7 +22,7 @@ UTF-8, one JSON object, no comments, no trailing data. Strict: unknown fields ar
 |---|---|---|---|
 | `schema` | string | yes | exactly `"bars.structure-plan/v1"` |
 | `title` | string | yes | 1–120 chars, ≥1 non-whitespace char; stored verbatim |
-| `bpm` | integer | no | 60–220 inclusive (matches `Backend::setBpm` clamp); absent → `Plan::bpm = 0` |
+| `bpm` | integer | no | 60–220 inclusive (matches `Backend::setBpm` clamp); absent → `Plan::bpm = 0`; present → sets the editor working BPM on plan adoption (**Update 2026-12-18 — see `docs/plan-bpm.md`**) |
 | `youtube` | string | no | YouTube URL validated by `YouTubeUrl::validate` (ADR 002 §2): http(s) YouTube host + 11-char id, 1–2048 code points, trimmed value stored; absent → `Plan::youtube = ""` |
 | `sections` | array | yes | 1–32 objects in plan order |
 | `sections[].label` | string | yes | 1–80 chars, ≥1 non-whitespace char; stored verbatim |
@@ -157,8 +157,10 @@ signals: void planChanged(); void songMapChanged();
 - **`openPath(P)` always re-resolves the plan:** clear the current plan (any source); if the sidecar exists parse it. Valid → adopt (`planPath` = sidecar path). Missing → empty state, no error. Invalid → empty state + `errorMessage` naming the sidecar file and first error; lyrics load normally, `openPath` returns `true`, writing continues. A failed `openPath` changes nothing, including the plan.
 - **Explicit `loadPlan(path)`** replaces the active plan (sidecar or previous explicit) and holds until the next `openPath`, `newDocument`, `clearPlan` or `loadPlan`; it never changes `m_filePath`. Invalid explicit load keeps the previous plan, sets `errorMessage`, returns `false`.
 - **Precedence:** the most recent successful `loadPlan()` outranks the sibling for the current document; opening another lyrics file discards it and re-evaluates the new sibling. `saveToPath()` and edits never re-read the sidecar; `newDocument()` clears the plan.
-- Loading/replacing/clearing never edits text, dirty flag, file path, BPM, metronome or unsaved prompt.
+- Loading/replacing/clearing never edits text, dirty flag, file path, BPM, metronome or unsaved prompt — **BPM/metronome clause amended 2026-12-18 for a plan carrying `bpm`; see the Update note below.**
 - The offscreen look harness needs nothing extra: `omarchy agent look app -- ./build/bars sample.txt` calls `openPath` and picks up `sample.txt.bars.json`.
+
+> **Update 2026-12-18 — plan bpm sets the editor BPM — see `docs/plan-bpm.md`.** This narrows the BPM/metronome clause above for one case only: a successful adoption of a plan that carries `bpm` (sidecar auto-adopt in `openPath`, or explicit `loadPlan(path)` success) sets the editor's working BPM to the plan's `bpm` (already validated 60–220) and retimes a running metronome/pulse to the new interval; the plan `bpm` outranks an inline BPM header in the lyric text. Everything else is unchanged: a plan without `bpm`, `clearPlan()`, `newDocument()`, opening a document with no valid sidecar plan, and every failure path leave BPM, metronome, dirty flag, file path, lyric text and unsaved prompt untouched; a manual BPM change sticks until the next plan adoption (reopening the file or loading the plan again — including the same unchanged plan — re-applies the plan `bpm`); plan adoption never opens a panel, moves focus or marks the document dirty. Product contract with the per-event table: `docs/plan-bpm.md`. Settled by Product Manager (task `t_c14a5684`).
 
 ## 5. CLI
 
@@ -206,5 +208,5 @@ Existing shortcuts (all preserved): `F1`, `Ctrl+?`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Sh
 - **Positional-only or markers-only mapping** — rejected: positional-only misreports progress after edits; markers-only leaves marker-less lyrics unmapped. Two modes, one count/state rule.
 - **Watching the sidecar** — deferred: races atomic saves for little PoC value; re-open or `loadPlan` re-reads.
 - **Parsing/progress in QML, or a new FilePicker signal** — rejected: loses single-source rules with `plan-validate` and widens the picker interface for one caller.
-- **Invariants on every plan failure path:** lyric text, dirty flag, `filePath`, BPM, metronome and unsaved prompt stay untouched; previous plan survives invalid explicit load; invalid sidecar leaves empty state + error and `openPath` still succeeds; QML never sees a partial plan; missing sidecar is silent.
+- **Invariants on every plan failure path:** lyric text, dirty flag, `filePath`, BPM, metronome and unsaved prompt stay untouched; previous plan survives invalid explicit load; invalid sidecar leaves empty state + error and `openPath` still succeeds; QML never sees a partial plan; missing sidecar is silent. **(Update 2026-12-18: on a *successful* adoption of a plan carrying `bpm`, the editor BPM and a running metronome's interval change per `docs/plan-bpm.md`; this failure-path invariant is unchanged.)**
 - **Revisit when:** plans carry per-bar targets or multiple plans; a chat-AI round-trip shows strictness causes systematic failures; sidecars must live outside the lyrics directory.
