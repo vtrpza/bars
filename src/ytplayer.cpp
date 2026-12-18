@@ -222,6 +222,9 @@ void YtPlayer::sendLoadfileCommand(const QString &url) {
     command.append(QStringLiteral("replace"));
     m_pendingCommands.insert(id, QStringLiteral("loadfile"));
     writeSocketLine(commandObject(command, id, true));
+    // mpv's pause property is global and persists across loadfile replace. Clear
+    // it so a new URL submitted while paused actually plays (and matches state).
+    sendPauseCommand(false);
 }
 
 void YtPlayer::sendSeekCommand(int ms) {
@@ -400,7 +403,7 @@ void YtPlayer::handleIpcLine(const QByteArray &line) {
         return;
     const QJsonObject object = document.object();
     if (object.contains(QStringLiteral("event"))) {
-        handleEvent(line, object.value(QStringLiteral("event")));
+        handleEvent(object);
         return;
     }
     if (object.contains(QStringLiteral("request_id"))) {
@@ -428,9 +431,8 @@ void YtPlayer::handleCommandReply(const QJsonValue &requestIdValue, const QStrin
     }
 }
 
-void YtPlayer::handleEvent(const QByteArray &line, const QJsonValue &eventValue) {
-    const QJsonObject object = QJsonDocument::fromJson(line).object();
-    const QString event = eventValue.toString();
+void YtPlayer::handleEvent(const QJsonObject &object) {
+    const QString event = object.value(QStringLiteral("event")).toString();
     if (event == QLatin1String("property-change")) {
         handlePropertyChange(object.value(QStringLiteral("id")), object.value(QStringLiteral("data")));
     } else if (event == QLatin1String("file-loaded")) {
@@ -462,10 +464,17 @@ void YtPlayer::handlePropertyChange(const QJsonValue &idValue, const QJsonValue 
         break;
     }
     case 2: {
-        int duration = -1;
-        if (data.isDouble() && data.toDouble() > 0)
-            duration = qRound(data.toDouble() * 1000.0);
-        setDuration(duration);
+        if (data.isDouble() && data.toDouble() > 0) {
+            setDuration(qRound(data.toDouble() * 1000.0));
+            break;
+        }
+        // Real mpv emits a duration-unavailable property-change after end-file
+        // eof. Only forget the duration while a track is active; in idle/error
+        // keep the last known duration so the readout survives track end.
+        if (m_playbackState == QLatin1String("loading")
+            || m_playbackState == QLatin1String("playing")
+            || m_playbackState == QLatin1String("paused"))
+            setDuration(-1);
         break;
     }
     case 3: {
@@ -507,6 +516,11 @@ void YtPlayer::promoteFromLoading() {
 
 void YtPlayer::handleEofRule() {
     if (m_loopEnabled)
+        return;
+    if (m_hasPendingLoad || !m_loadAccepted)
+        return;
+    if (m_playbackState != QLatin1String("playing")
+        && m_playbackState != QLatin1String("paused"))
         return;
     setState(QStringLiteral("idle"));
     setPosition(0);
@@ -677,7 +691,11 @@ bool YtPlayer::playUrl(const QString &url) {
     if (!missing.isEmpty()) {
         m_hasPendingLoad = false;
         m_pendingLoadUrl.clear();
+        if (m_process || m_socket)
+            resetProcess();
         setState(QStringLiteral("error"));
+        setPosition(0);
+        setDuration(-1);
         setError(tr("Playback unavailable: missing %1.").arg(missing.join(QStringLiteral(", "))));
         return false;
     }

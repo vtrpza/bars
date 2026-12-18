@@ -43,8 +43,12 @@ bool watchQueryVideoId(const QUrl &url) {
 } // namespace
 
 Result validate(const QString &input) {
+    // The 2048 code-point cap applies to the raw string (matching JSON Schema
+    // maxLength), before trimming; surrounding spaces count toward the cap.
+    if (input.toUcs4().size() > kMaxUrlChars)
+        return {false, QString()};
     const QString trimmed = input.trimmed();
-    if (trimmed.isEmpty() || trimmed.toUcs4().size() > kMaxUrlChars)
+    if (trimmed.isEmpty())
         return {false, QString()};
 
     const QUrl url(trimmed, QUrl::StrictMode);

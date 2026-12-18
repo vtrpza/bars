@@ -15,7 +15,7 @@ main.cpp: context properties translator, theme, backend, ytPlayer (= backend.pla
 Main.qml ─► TransportStrip.qml (bindings + invokables only)
 ```
 
-- `src/youtubeurl.{h,cpp}` is pure and QtCore-only; nobody includes it except `structureplan.cpp`, `ytplayer.cpp`, `backend.cpp`, `main.cpp`.
+- `src/youtubeurl.{h,cpp}` is pure and QtCore-only; source code includes it only via `structureplan.h` (ADR 001 §3) and `ytplayer.cpp`; `backend.cpp`, `main.cpp`, QML and GUI code never include it directly.
 - `src/ytplayer.{h,cpp}` depends on QtCore + QtNetwork + `youtubeurl.h` only. Never includes `backend.h`, `structureplan.h`, Gui/Quick/Qml or QTextDocument. No QML, no JSON plan knowledge.
 - `Backend` owns `YtPlayer *m_player = new YtPlayer(this)` (constructed at the top of the `Backend` ctor) and exposes `YtPlayer *player() const`. No new `Backend` Q_PROPERTY.
 - `main.cpp` adds `engine.rootContext()->setContextProperty("ytPlayer", backend.player())`. QML touches only the `ytPlayer` context property; it never spawns processes, emits IPC or validates URLs.
@@ -33,7 +33,7 @@ Result validate(const QString &input);
 
 One pure function, `YouTubeUrl::validate`, shared by the plan parser and `YtPlayer::playUrl`:
 
-1. `trimmed = input.trimmed()`; reject when empty or `trimmed.toUcs4().size() > kMaxUrlChars`.
+1. The length cap applies to the **raw** input string, matching JSON Schema `maxLength`: reject when `input.toUcs4().size() > kMaxUrlChars` before trimming (surrounding spaces count toward the cap). Then `trimmed = input.trimmed()`; reject when empty.
 2. Parse `QUrl(trimmed, QUrl::StrictMode)`; require `isValid()`, scheme `http` or `https` (case-insensitive), non-empty host, no `userInfo`, no explicit port (`port() == -1`).
 3. Host, lowercased, must be exactly one of:
    - `youtu.be`, `www.youtu.be`: path `/ID` (one optional trailing `/`) → `ID`.
@@ -107,7 +107,7 @@ No `--load-scripts=no` (ytdl_hook must load). One `QProcess` per `YtPlayer`, spa
 
 - `base` = `XDG_RUNTIME_DIR` when set and an existing directory, else `QDir::tempPath()`; if the resulting path would exceed 100 bytes, use `QDir::tempPath()`, then `/tmp`.
 - `socketPath = base + "/bars-mpv-" + QCoreApplication::applicationPid() + "-" + <static atomic counter starting at 1> + ".sock"` (e.g. `/run/user/1000/bars-mpv-12345-1.sock`). Remove any stale file before spawn; remove it after mpv exits and in `~YtPlayer`.
-- Handshake: after `start()`, retry `QLocalSocket::connectToServer(socketPath)` every 50 ms until connected or the timeout elapses (default 3000 ms). On timeout or process exit before connect → error `Could not start the audio player.` and kill/reset the process. On connect: send `observe_property` ids 1–6 once, then `set_property` loop-file and volume, then the pending `loadfile`. A disconnected socket means a dead process; the next play spawns a fresh mpv.
+- Handshake: after `start()`, retry `QLocalSocket::connectToServer(socketPath)` every 50 ms until connected or the timeout elapses (default 3000 ms). On timeout or process exit before connect → error `Could not start the audio player.` and kill/reset the process. On connect: send `observe_property` ids 1–6 once, then `set_property` loop-file and volume, then the pending `loadfile` followed by `set_property pause false`. A disconnected socket means a dead process; the next play spawns a fresh mpv.
 
 ### 4.3 IPC framing and commands
 
@@ -124,7 +124,9 @@ Newline-delimited compact UTF-8 JSON objects. Every command carries monotonic `"
 | stop / unload | `{"command":["stop"],"request_id":N}` |
 | quit (destructor only, best effort) | `{"command":["quit"]}` |
 
-Events: `file-loaded`; `end-file` (`reason`); `property-change` (`id`, `data`). Property mapping: id 1 number → `positionMs = max(0, qRound(sec*1000))`, null ignored; id 2 number > 0 → `durationMs = qRound(sec*1000)`, null or ≤ 0 → `durationMs = -1`; id 3 bool → sync playing↔paused when in those states; id 4 bool → §4.6; id 5 bool → stored `m_eofReached`; id 6 number → sync local volume (our own echo equals the local value and is ignored). No polling timer: mpv pushes `time-pos`; the QML formatter floors to seconds, giving the 1 s display cadence.
+Every `loadfile` is followed by `set_property pause false` because mpv's `pause` is a global property that persists across `loadfile replace` without emitting a pause property-change; without it a URL submitted while paused would show `playing` while remaining silent.
+
+Events: `file-loaded`; `end-file` (`reason`); `property-change` (`id`, `data`). Property mapping: id 1 number → `positionMs = max(0, qRound(sec*1000))`, null ignored; id 2 number > 0 → `durationMs = qRound(sec*1000)`, missing/null or ≤ 0 → `durationMs = -1` only while `loading`/`playing`/`paused`, ignored in `idle`/`error` so the last known duration survives `end-file` EOF and the trailing duration-unavailable event real mpv emits on unload; id 3 bool → sync playing↔paused when in those states; id 4 bool → §4.6; id 5 bool → stored `m_eofReached`; id 6 number → sync local volume (our own echo equals the local value and is ignored). No polling timer: mpv pushes `time-pos`; the QML formatter floors to seconds, giving the 1 s display cadence.
 
 ### 4.4 State machine (states: `idle`, `loading`, `playing`, `paused`, `error`)
 
@@ -135,17 +137,17 @@ Defaults: `idle`, `trackUrl=""`, `positionMs=0`, `durationMs=-1`, `volume=100`, 
 | idle | `playUrl("")` with `trackUrl==""` | idle | `playerError = A YouTube link is required.`; false; nothing spawns |
 | loading/playing/paused/error | `playUrl("")` | idle | clear gesture: `stopTrack()`, `trackUrl=""`, pos 0, dur -1, error ""; false |
 | any | `playUrl(non-empty invalid)` | unchanged | `playerError = A YouTube link is required.`; nothing spawned/sent; false |
-| any | `playUrl(valid)` | loading | `trackUrl = validate().url`; pos 0; dur -1; error ""; pre-check tools (missing → error below, no spawn); spawn/handshake if needed; send loop-file, volume, `loadfile <url> replace`; true once accepted |
+| any | `playUrl(valid)` | loading | `trackUrl = validate().url`; pos 0; dur -1; error ""; pre-check tools (missing → reset/stop any live process, then error below, no spawn); spawn/handshake if needed; send loop-file, volume, `loadfile <url> replace`, then `set_property pause false`; true once accepted |
 | loading | `file-loaded` (or first non-null time-pos) | playing (paused if pause observed true) | |
 | loading | `togglePause()` | idle | cancel load: send `stop`; pos 0; dur -1; error ""; `trackUrl` kept |
 | playing | `togglePause()` | paused | optimistic state; send pause true |
 | paused | `togglePause()` | playing | optimistic state; send pause false |
 | idle | `togglePause()` | — | if `trackUrl != ""` → `playUrl(trackUrl)` (restart 0:00); else `playerError = A YouTube link is required.` |
 | error | `togglePause()` | — | if `trackUrl != ""` → `playUrl(trackUrl)` (retry); else URL-required message |
-| loading/playing/paused | `end-file` reason `eof` | loop off: idle; loop on: unchanged | loop off: pos 0, dur kept, `trackUrl` kept; loop on: mpv restarts (ignore) |
+| loading/playing/paused | `end-file` reason `eof` | loop off: idle; loop on: unchanged | ignored when a new load is pending/not yet accepted (`m_hasPendingLoad`/`!m_loadAccepted`/state `loading`), so a stale old-track EOF cannot strand the new load; otherwise loop off: pos 0, dur kept, `trackUrl` kept; loop on: mpv restarts (ignore) |
 | loading/playing/paused | `end-file` reason `error` or any reason other than `eof`/`stop` | error | pos 0; dur -1; `playerError = The track could not be played.`; kill/reset process; `trackUrl` kept |
 | loading/playing/paused | `end-file` reason `stop` | unchanged | we already set the target state before sending `stop` |
-| loading/playing/paused | `idle-active == true` | `m_eofReached` ? (eof rule above) : error | backup classification for a trailing idle notification |
+| playing/paused | `idle-active == true` | `m_eofReached` ? (eof rule above) : error | backup classification for a trailing idle notification; ignored while loading |
 | loading/playing/paused | mpv process `finished`/crashed | error | pos 0; dur -1; `playerError = The track could not be played.`; drop socket, remove file, keep `trackUrl` |
 | any | `stopTrack()` | idle | send `stop` (best effort); pos 0; dur -1; error ""; `trackUrl` kept |
 | any | `setTrackUrl(url)` | idle | `stopTrack()`, then `trackUrl = url.trimmed()` (verbatim, unvalidated, no autoplay, no tool check) |
@@ -171,9 +173,11 @@ Error messages (translated in `YtPlayer`, `Q_DECLARE_TR_FUNCTIONS(YtPlayer)`): `
 | --- | --- | --- | --- |
 | absent | — | — | valid; `Plan::youtube = ""` |
 | `"youtube": 7` | `invalid_type` | `$.youtube` | `$.youtube: must be a string` |
-| 2049 code points | `out_of_range` | `$.youtube` | `$.youtube: must be at most 2048 characters` |
+| raw string with 2049 code points (including surrounding spaces) | `out_of_range` | `$.youtube` | `$.youtube: must be at most 2048 characters` |
 | blank, non-http(s), non-YouTube host, bad/missing id | `invalid_value` | `$.youtube` | `$.youtube: must be a YouTube URL` |
 | valid | — | — | stored as `validate(raw).url` (trimmed verbatim) |
+
+The 2048 code-point cap is applied to the raw JSON string before trimming, matching JSON Schema `maxLength`; `YouTubeUrl::validate` enforces the same raw cap before trimming.
 
 ### 5.2 CLI
 `bars plan-validate <path> --json` success output gains `"youtube": <string|null>` (null when absent). Success keys: `ok`, `title`, `bpm`, `sections`, `youtube`. Non-JSON success line and failure JSON keys (`ok`, `code`, `path`, `message`) unchanged.
@@ -227,18 +231,18 @@ Tool names `mpv`, `yt-dlp` and symbols (`×`, `--:--`) are not translated. Plan 
 **Fake player** (`tests/fake_mpv.cpp`, built as `fake_mpv`, not installed; `bars_tests` selects it via env `BARS_MPV_BIN=<build>/fake_mpv`, `BARS_YTDLP_BIN=<build>/fake_mpv`, `BARS_MPV_CONNECT_TIMEOUT_MS=200`; no mpv, no yt-dlp, no network):
 - Ignores all argv except `--input-ipc-server=<path>`, listens on exactly that path with `QLocalServer` (exit 2 on failure). If `BARS_FAKE_MPV_ARGV_LOG` is set, writes argv one per line at startup; if `BARS_FAKE_MPV_LOG` is set, appends every received IPC line.
 - Newline JSON: replies `{"error":"success","request_id":N}` (or without `request_id`) to every command; on `observe_property` first sends the current property-change (`time-pos` 0, `duration` null, `pause` false, `idle-active` true, `eof-reached` false, `volume` 100).
-- `loadfile url replace`: sends `file-loaded`, then property-changes `idle-active` false, `duration` = `BARS_FAKE_MPV_DURATION_MS` (default 180000)/1000, `time-pos` 0, `pause` false; advances `time-pos` by 100 ms every 100 ms wall clock while unpaused.
+- `loadfile url replace`: sends `file-loaded`, then property-changes `idle-active` false, `duration` = `BARS_FAKE_MPV_DURATION_MS` (default 180000)/1000, `time-pos` 0; `pause` is a global property that persists across `loadfile` and emits no pause event; advances `time-pos` by 100 ms every 100 ms wall clock while unpaused.
 - `set_property` `pause`/`volume`/`loop-file`: stores and echoes property-change (`time-pos` frozen while paused). `seek sec absolute+exact`: `time-pos = clamp(sec*1000, 0, duration)`, sends property-change. `stop`: sends `end-file` reason `stop`, `time-pos` 0, `eof-reached` false, `idle-active` true. `quit`: exits 0.
-- Track end (time-pos ≥ duration): sends `end-file` reason `eof`; loop-file `inf` → `time-pos` 0 + `file-loaded`; loop-file `no` → `time-pos` 0, `eof-reached` true, `idle-active` true.
-- Fault env: `BARS_FAKE_MPV_FAIL=1` → after `loadfile` sends `end-file` reason `error` (error `fake failure`) + `idle-active` true, stays alive; `BARS_FAKE_MPV_EXIT_AFTER_LOAD=1` → exits 1 100 ms after `file-loaded`; `BARS_FAKE_MPV_NO_SOCKET=1` → never listens, stays alive.
+- Track end (time-pos ≥ duration): sends `end-file` reason `eof`; loop-file `inf` → `time-pos` 0 + `file-loaded`; loop-file `no` → sends duration-unavailable and time-pos-unavailable property-changes (no `data`) after `end-file` like real mpv, then `time-pos` 0, `eof-reached` true, `idle-active` true.
+- Fault env: `BARS_FAKE_MPV_FAIL=1` → after `loadfile` sends `end-file` reason `error` (error `fake failure`) + `idle-active` true, stays alive; `BARS_FAKE_MPV_EXIT_AFTER_LOAD=1` → exits 1 100 ms after `file-loaded`; `BARS_FAKE_MPV_NO_SOCKET=1` → never listens, stays alive; `BARS_FAKE_MPV_STALE_EOF_ON_RELOAD=1` → sends a queued old-track `end-file` `eof` after the second `loadfile` reply; `BARS_FAKE_MPV_LOAD_REPLY_FAIL=1` → replies error to `loadfile`; `BARS_FAKE_MPV_SPLIT_FRAMING=1` → splits and combines JSON lines across socket writes.
 
 **Slots:**
 - URL: `youtubeUrlAcceptsCanonicalShapes`, `youtubeUrlPreservesQueryAndTrims`, `youtubeUrlRejectsNonYouTubeAndBadIds`, `youtubeUrlEnforcesLengthCap`.
-- YtPlayer/fake: `ytPlayerSpawnsFakePlayerWithLockedArgv`, `ytPlayerStreamsStateAndPositionFromIpcEvents`, `ytPlayerPauseSeekVolumeLoopCommands`, `ytPlayerHandlesTrackEndWithLoopOffAndOn`, `ytPlayerCancelsLoadingOnToggleAndRestartsOnSameUrl`, `ytPlayerReportsLoadErrorAndRetries`, `ytPlayerReportsMidPlayProcessExit`, `ytPlayerReportsMissingToolsWithoutSpawning`, `ytPlayerReportsHandshakeTimeout`, `ytPlayerStopsProcessAndRemovesSocketOnDestroy`, `ytPlayerIgnoresInvalidSubmitAndSeek`.
+- YtPlayer/fake: `ytPlayerSpawnsFakePlayerWithLockedArgv`, `ytPlayerStreamsStateAndPositionFromIpcEvents`, `ytPlayerPauseSeekVolumeLoopCommands`, `ytPlayerHandlesTrackEndWithLoopOffAndOn`, `ytPlayerCancelsLoadingOnToggleAndRestartsOnSameUrl`, `ytPlayerReportsLoadErrorAndRetries`, `ytPlayerReportsMidPlayProcessExit`, `ytPlayerReportsMissingToolsWithoutSpawning`, `ytPlayerReportsHandshakeTimeout`, `ytPlayerStopsProcessAndRemovesSocketOnDestroy`, `ytPlayerIgnoresInvalidSubmitAndSeek`, `ytPlayerPreservesDurationAfterEofUnavailableEvent`, `ytPlayerReplacingPausedTrackResumesPlaying`, `ytPlayerMissingToolsStopsExistingPlayer`, `ytPlayerIgnoresStaleEofWhileReplacingTrack`, `ytPlayerReportsLoadfileReplyError`, `ytPlayerHandlesPartialAndMultipleJsonLinesPerRead`, `fakeMpvMatchesRealMpvEofDurationAndPausePersistence`.
 - Parser: `structurePlanParsesYoutubeField`, `structurePlanRejectsInvalidYoutubeField` (non-string, blank, non-YouTube, >2048; code/path/message; order bpm → youtube → sections).
 - CLI: `cliPlanValidateReportsYoutubeField` (JSON success string/null; invalid `youtube` exit 1 with `invalid_value`, `$.youtube`, `$.youtube: must be a YouTube URL`; plain stderr).
 - Backend: `backendPlanLoadFillsTrackUrlWithoutAutoplay`, `backendPlanEventsSetOrClearTrackUrlAndStopPlayback` (clearPlan, loadPlan, openPath other/invalid sidecar/newDocument), `backendSaveAndEditNeverTouchPlayer`.
-- Window/QML (test loader adds the 4th context property `ytPlayer = backend.player()` and collects `QQmlEngine::warnings`): `transportWindowShowsStripAndControlsPlayback`, `transportWindowSeekDragReleaseAndLoop`, `transportWindowShowsPlayerErrors`, `transportWindowShortcutsFocusUrlAndTogglePlayback`, `transportWindowLoadsWithoutQmlWarnings`.
+- Window/QML (test loader adds the 4th context property `ytPlayer = backend.player()` and collects `QQmlEngine::warnings`): `transportWindowShowsStripAndControlsPlayback`, `transportWindowSeekDragReleaseAndLoop`, `transportWindowShowsPlayerErrors`, `transportWindowClearActionPlaceholderAndErrorClearing`, `transportWindowShortcutsFocusUrlAndTogglePlayback`, `transportWindowLoadsWithoutQmlWarnings`.
 - i18n: covered by existing `englishCatalogListsEveryString` and `catalogsMatchTheEnglishOne` once the literals from §7 are in all four catalogs.
 
 **CMakeLists:** only add the `fake_mpv` test executable (`add_executable(fake_mpv tests/fake_mpv.cpp)` + `target_link_libraries(fake_mpv PRIVATE Qt6::Core Qt6::Network)`, not installed). `bars_core` globs `src/*.cpp`, so `ytplayer.cpp`/`youtubeurl.cpp` need no build edit; `Qt6::Network` is already linked. `src/resources.qrc` adds `TransportStrip.qml`.

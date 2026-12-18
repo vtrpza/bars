@@ -7,6 +7,7 @@
 #include <QJsonValue>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QThread>
 #include <QTimer>
 #include <algorithm>
 
@@ -18,6 +19,10 @@ bool envFlag(const char *name) {
 
 QString envString(const char *name) {
     return QString::fromLocal8Bit(qgetenv(name));
+}
+
+QByteArray jsonLine(const QJsonObject &object) {
+    return QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';
 }
 
 } // namespace
@@ -32,6 +37,9 @@ public:
         m_failLoad = envFlag("BARS_FAKE_MPV_FAIL");
         m_exitAfterLoad = envFlag("BARS_FAKE_MPV_EXIT_AFTER_LOAD");
         m_noSocket = envFlag("BARS_FAKE_MPV_NO_SOCKET");
+        m_staleEofOnReload = envFlag("BARS_FAKE_MPV_STALE_EOF_ON_RELOAD");
+        m_loadReplyFail = envFlag("BARS_FAKE_MPV_LOAD_REPLY_FAIL");
+        m_splitFraming = envFlag("BARS_FAKE_MPV_SPLIT_FRAMING");
 
         const QString logPath = envString("BARS_FAKE_MPV_LOG");
         if (!logPath.isEmpty()) {
@@ -92,7 +100,7 @@ private:
     void sendJson(QLocalSocket *socket, const QJsonObject &object) {
         if (!socket || socket->state() != QLocalSocket::ConnectedState)
             return;
-        socket->write(QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n');
+        socket->write(jsonLine(object));
         socket->flush();
     }
 
@@ -105,24 +113,35 @@ private:
             sendJson(socket, object);
     }
 
-    void sendProperty(QLocalSocket *socket, int id, const QString &name, const QJsonValue &data) {
+    QJsonObject propertyEventObject(int id, const QString &name, const QJsonValue &data) const {
         QJsonObject object;
         object.insert(QStringLiteral("event"), QStringLiteral("property-change"));
         object.insert(QStringLiteral("id"), id);
         object.insert(QStringLiteral("name"), name);
         object.insert(QStringLiteral("data"), data);
-        sendEvent(socket, object);
+        return object;
+    }
+
+    QJsonObject unavailablePropertyEventObject(int id, const QString &name) const {
+        QJsonObject object;
+        object.insert(QStringLiteral("event"), QStringLiteral("property-change"));
+        object.insert(QStringLiteral("id"), id);
+        object.insert(QStringLiteral("name"), name);
+        return object;
+    }
+
+    void sendProperty(QLocalSocket *socket, int id, const QString &name, const QJsonValue &data) {
+        sendEvent(socket, propertyEventObject(id, name, data));
     }
 
     void sendPropertyAll(int id, const QString &name, const QJsonValue &data) {
-        for (QLocalSocket *socket : std::as_const(m_clients)) {
-            QJsonObject object;
-            object.insert(QStringLiteral("event"), QStringLiteral("property-change"));
-            object.insert(QStringLiteral("id"), id);
-            object.insert(QStringLiteral("name"), name);
-            object.insert(QStringLiteral("data"), data);
-            sendEvent(socket, object);
-        }
+        for (QLocalSocket *socket : std::as_const(m_clients))
+            sendEvent(socket, propertyEventObject(id, name, data));
+    }
+
+    void sendUnavailablePropertyAll(int id, const QString &name) {
+        for (QLocalSocket *socket : std::as_const(m_clients))
+            sendEvent(socket, unavailablePropertyEventObject(id, name));
     }
 
     void sendReply(QLocalSocket *socket, const QJsonObject &command) {
@@ -174,11 +193,19 @@ private:
         }
 
         if (name == QLatin1String("loadfile")) {
-            sendReply(socket, object);
+            ++m_loadCount;
+            if (m_loadReplyFail) {
+                QJsonObject reply;
+                reply.insert(QStringLiteral("error"), QStringLiteral("fake loadfile failure"));
+                if (object.contains(QStringLiteral("request_id")))
+                    reply.insert(QStringLiteral("request_id"), object.value(QStringLiteral("request_id")));
+                sendJson(socket, reply);
+                return;
+            }
             if (m_failLoad) {
+                sendReply(socket, object);
                 m_tickTimer.stop();
                 m_timeMs = 0;
-                m_paused = false;
                 m_loaded = false;
                 m_eofReached = false;
                 m_idleActive = true;
@@ -191,13 +218,45 @@ private:
                 return;
             }
             m_timeMs = 0;
-            m_paused = false;
             m_eofReached = false;
             m_loaded = true;
             m_idleActive = false;
-            QJsonObject fileLoaded;
-            fileLoaded.insert(QStringLiteral("event"), QStringLiteral("file-loaded"));
-            sendEvent(socket, fileLoaded);
+            // Pause is a global mpv property: it persists across loadfile and no
+            // pause property-change is emitted for the new file.
+            if (m_splitFraming) {
+                QJsonObject reply;
+                reply.insert(QStringLiteral("error"), QStringLiteral("success"));
+                if (object.contains(QStringLiteral("request_id")))
+                    reply.insert(QStringLiteral("request_id"), object.value(QStringLiteral("request_id")));
+                QJsonObject fileLoaded;
+                fileLoaded.insert(QStringLiteral("event"), QStringLiteral("file-loaded"));
+                const QByteArray replyLine = jsonLine(reply);
+                const QByteArray fileLine = jsonLine(fileLoaded);
+                const QByteArray restLines =
+                    jsonLine(propertyEventObject(4, QStringLiteral("idle-active"), false))
+                    + jsonLine(propertyEventObject(2, QStringLiteral("duration"), m_durationMs / 1000.0))
+                    + jsonLine(propertyEventObject(1, QStringLiteral("time-pos"), 0.0));
+                const int cut = std::max(1, int(fileLine.size()) / 2);
+                socket->write(replyLine + fileLine.left(cut));
+                socket->flush();
+                QThread::msleep(60);
+                socket->write(fileLine.mid(cut) + restLines);
+                socket->flush();
+            } else {
+                sendReply(socket, object);
+                if (m_staleEofOnReload && m_loadCount >= 2) {
+                    QJsonObject end;
+                    end.insert(QStringLiteral("event"), QStringLiteral("end-file"));
+                    end.insert(QStringLiteral("reason"), QStringLiteral("eof"));
+                    sendEvent(socket, end);
+                }
+                QJsonObject fileLoaded;
+                fileLoaded.insert(QStringLiteral("event"), QStringLiteral("file-loaded"));
+                sendEvent(socket, fileLoaded);
+                sendProperty(socket, 4, QStringLiteral("idle-active"), false);
+                sendProperty(socket, 2, QStringLiteral("duration"), m_durationMs / 1000.0);
+                sendProperty(socket, 1, QStringLiteral("time-pos"), 0.0);
+            }
             if (m_exitAfterLoad) {
                 QTimer::singleShot(100, this, [socket] {
                     if (socket)
@@ -205,10 +264,6 @@ private:
                     QCoreApplication::exit(1);
                 });
             }
-            sendProperty(socket, 4, QStringLiteral("idle-active"), false);
-            sendProperty(socket, 2, QStringLiteral("duration"), m_durationMs / 1000.0);
-            sendProperty(socket, 1, QStringLiteral("time-pos"), 0.0);
-            sendProperty(socket, 3, QStringLiteral("pause"), false);
             m_tickTimer.start(100);
             return;
         }
@@ -293,6 +348,10 @@ private:
             m_eofReached = true;
             m_idleActive = true;
             m_loaded = false;
+            // Real mpv emits property-change duration/time-pos without "data"
+            // after end-file eof on unload.
+            sendUnavailablePropertyAll(1, QStringLiteral("time-pos"));
+            sendUnavailablePropertyAll(2, QStringLiteral("duration"));
             sendPropertyAll(1, QStringLiteral("time-pos"), 0.0);
             sendPropertyAll(5, QStringLiteral("eof-reached"), true);
             sendPropertyAll(4, QStringLiteral("idle-active"), true);
@@ -318,6 +377,10 @@ private:
     bool m_failLoad = false;
     bool m_exitAfterLoad = false;
     bool m_noSocket = false;
+    bool m_staleEofOnReload = false;
+    bool m_loadReplyFail = false;
+    bool m_splitFraming = false;
+    int m_loadCount = 0;
 };
 
 int main(int argc, char *argv[]) {

@@ -70,7 +70,7 @@ private:
     void onReadyRead();
     void handleIpcLine(const QByteArray &line);
     void handleCommandReply(const QJsonValue &requestId, const QString &error);
-    void handleEvent(const QByteArray &line, const QJsonValue &event);
+    void handleEvent(const QJsonObject &object);
     void handlePropertyChange(const QJsonValue &id, const QJsonValue &data);
     void handleEndFile(const QString &reason);
     void handleIdleActive(bool idleActive);

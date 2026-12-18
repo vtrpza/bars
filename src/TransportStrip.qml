@@ -48,14 +48,6 @@ Rectangle {
             ytPlayer.playUrl(trackUrlField.text)
     }
 
-    function syncSeekValue() {
-        if (seekSlider.pressed)
-            return
-        const target = Math.min(ytPlayer.positionMs, Math.max(1, ytPlayer.durationMs))
-        if (seekSlider.value !== target)
-            seekSlider.value = target
-    }
-
     ColumnLayout {
         id: stripColumn
         anchors.left: parent.left
@@ -76,7 +68,8 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 implicitHeight: 26
-                placeholderText: ""
+                placeholderText: qsTr("Paste a YouTube link")
+                placeholderTextColor: root.mutedColor
                 color: theme.foreground
                 selectionColor: theme.accent
                 selectedTextColor: theme.accentForeground
@@ -95,21 +88,6 @@ Rectangle {
                     color: root.elevatedColor
                     border.width: 1
                     border.color: trackUrlField.activeFocus ? theme.accent : root.borderColor
-
-                    Label {
-                        objectName: "trackUrlPlaceholder"
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        visible: trackUrlField.text === ""
-                        text: qsTr("Paste a YouTube link")
-                        color: root.mutedColor
-                        elide: Text.ElideRight
-                        verticalAlignment: Text.AlignVCenter
-                        enabled: false
-                    }
                 }
 
                 Component.onCompleted: trackUrlField.text = ytPlayer.trackUrl
@@ -142,6 +120,8 @@ Rectangle {
                     trackUrlField.text = ""
                     if (hadTrack)
                         ytPlayer.playUrl("")
+                    else
+                        ytPlayer.stopTrack()
                 }
             }
         }
@@ -435,13 +415,6 @@ Rectangle {
             loopButton.checked = ytPlayer.loopEnabled
         }
 
-        function onPositionChanged() {
-            root.syncSeekValue()
-        }
-
-        function onDurationChanged() {
-            root.syncSeekValue()
-        }
     }
 
     Rectangle {

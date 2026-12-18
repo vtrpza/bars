@@ -85,7 +85,8 @@ void clearBarsTestEnv() {
     for (const char *name : {"BARS_MPV_BIN", "BARS_YTDLP_BIN", "BARS_MPV_CONNECT_TIMEOUT_MS",
                              "BARS_FAKE_MPV_ARGV_LOG", "BARS_FAKE_MPV_LOG", "BARS_FAKE_MPV_FAIL",
                              "BARS_FAKE_MPV_DURATION_MS", "BARS_FAKE_MPV_EXIT_AFTER_LOAD",
-                             "BARS_FAKE_MPV_NO_SOCKET"})
+                             "BARS_FAKE_MPV_NO_SOCKET", "BARS_FAKE_MPV_STALE_EOF_ON_RELOAD",
+                             "BARS_FAKE_MPV_LOAD_REPLY_FAIL", "BARS_FAKE_MPV_SPLIT_FRAMING"})
         qunsetenv(name);
 }
 
@@ -1303,6 +1304,11 @@ private slots:
         QTRY_VERIFY(seekSlider->isEnabled());
         const int durationMs = backend.player()->durationMs();
         QCOMPARE(countCommands(logPath, QStringLiteral("seek")), 0);
+        // Pause before dragging so the fake stops ticking and the post-release
+        // position assertion has no timing window.
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(playButton));
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("paused"));
+        QTRY_VERIFY(hasSetProperty(loggedCommands(logPath), QStringLiteral("pause"), QJsonValue(true)));
         const QPoint pressPoint =
             seekSlider->mapToScene(QPointF(seekSlider->width() * 0.50, seekSlider->height() / 2)).toPoint();
         const QPoint movePoint =
@@ -1323,7 +1329,13 @@ private slots:
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, movePoint);
         QTRY_COMPARE(countCommands(logPath, QStringLiteral("seek")), 1);
         const int expectedMs = std::clamp(dragTargetMs, 0, durationMs);
-        QTRY_VERIFY_WITH_TIMEOUT(qAbs(backend.player()->positionMs() - expectedMs) <= 5, 2000);
+        QVERIFY(hasSeek(loggedCommands(logPath), expectedMs / 1000.0));
+        QCOMPARE(backend.player()->positionMs(), expectedMs);
+        // The slider value binding stays declarative after the drag.
+        const int otherMs = expectedMs > durationMs / 2 ? 1000 : 20000;
+        backend.player()->seekToMs(otherMs);
+        QTRY_COMPARE(backend.player()->positionMs(), otherMs);
+        QTRY_VERIFY(qAbs(seekSlider->property("value").toDouble() - otherMs) <= 1);
 
         auto *loopButton = item(window->contentItem(), "loopButton");
         QVERIFY(loopButton);
@@ -1450,6 +1462,111 @@ private slots:
                                           Q_ARG(QString, QStringLiteral("\nsegue o jogo"))));
         QTRY_VERIFY(editor->property("text").toString().endsWith(QStringLiteral("segue o jogo")));
         QVERIFY(backend.dirty());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void transportWindowClearActionPlaceholderAndErrorClearing() {
+        FakePlayerEnv env;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("clear.txt"));
+        const QString lyrics = QStringLiteral("linha um\nlinha dois");
+        QVERIFY(write(lyricsPath, lyrics.toUtf8()));
+        QVERIFY(backend.openPath(lyricsPath));
+        QCOMPARE(backend.player()->trackUrl(), QString());
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *editor = item(window->contentItem(), "editor");
+        QVERIFY(editor);
+        auto *field = item(window->contentItem(), "trackUrlField");
+        QVERIFY(field);
+        QCOMPARE(field->property("placeholderText").toString(), QStringLiteral("Paste a YouTube link"));
+        QVERIFY(!item(window->contentItem(), "trackUrlPlaceholder"));
+        auto *clearButton = item(window->contentItem(), "trackUrlClearButton");
+        QVERIFY(clearButton);
+        QVERIFY(!clearButton->isVisible());
+        auto *errorLabel = item(window->contentItem(), "transportError");
+        QVERIFY(errorLabel);
+        QVERIFY(!errorLabel->isVisible());
+        auto clearButtonLaidOutNextToField = [&]() {
+            return clearButton->isVisible()
+                   && clearButton->mapToScene(QPointF(0, 0)).x()
+                          >= field->mapToScene(QPointF(0, 0)).x() + field->width();
+        };
+
+        QTRY_VERIFY(!backend.dirty());
+        const QString textBefore = editor->property("text").toString();
+        const QString pathBefore = backend.filePath();
+
+        // Invalid text submitted with no track: clear action clears the stale error.
+        QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+        QTRY_VERIFY(field->hasActiveFocus());
+        typeText(window, QStringLiteral("notayoutubelink"));
+        QCOMPARE(field->property("text").toString(), QStringLiteral("notayoutubelink"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.player()->playerError(), QStringLiteral("A YouTube link is required."));
+        QTRY_VERIFY(errorLabel->isVisible());
+        QTRY_VERIFY(clearButtonLaidOutNextToField());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(clearButton));
+        QTRY_COMPARE(field->property("text").toString(), QString());
+        QTRY_VERIFY(!errorLabel->isVisible());
+        QCOMPARE(backend.player()->playerError(), QString());
+        QCOMPARE(backend.player()->playbackState(), QStringLiteral("idle"));
+        QCOMPARE(backend.player()->trackUrl(), QString());
+        QCOMPARE(backend.player()->positionMs(), 0);
+        QCOMPARE(backend.player()->durationMs(), -1);
+        QTRY_VERIFY(!clearButton->isVisible());
+        QCOMPARE(editor->property("text").toString(), textBefore);
+        QVERIFY(!backend.dirty());
+        QCOMPARE(backend.filePath(), pathBefore);
+
+        // Valid playback then clear action: stops, resets position/duration and clears trackUrl.
+        const QString validUrl = QStringLiteral("https://youtu.be/dQw4w9WgXcQ");
+        field->forceActiveFocus();
+        QTRY_VERIFY(field->hasActiveFocus());
+        field->setProperty("text", validUrl);
+        QCOMPARE(field->property("text").toString(), validUrl);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("playing"));
+        QTRY_VERIFY(backend.player()->durationMs() > 0);
+        QCOMPARE(backend.player()->trackUrl(), validUrl);
+        QTRY_VERIFY(clearButtonLaidOutNextToField());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(clearButton));
+        QTRY_COMPARE(field->property("text").toString(), QString());
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("idle"));
+        QCOMPARE(backend.player()->trackUrl(), QString());
+        QCOMPARE(backend.player()->positionMs(), 0);
+        QCOMPARE(backend.player()->durationMs(), -1);
+        QCOMPARE(backend.player()->playerError(), QString());
+        QVERIFY(!errorLabel->isVisible());
+        QCOMPARE(editor->property("text").toString(), textBefore);
+        QVERIFY(!backend.dirty());
+        QCOMPARE(backend.filePath(), pathBefore);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
@@ -2764,11 +2881,21 @@ private slots:
         const QString maxAscii = base + QString(YouTubeUrl::kMaxUrlChars - baseChars, QLatin1Char('a'));
         QCOMPARE(static_cast<int>(maxAscii.toUcs4().size()), 2048);
 
-        const YouTubeUrl::Result trimmedOk =
+        const YouTubeUrl::Result exactOk = YouTubeUrl::validate(maxAscii);
+        QVERIFY(exactOk.ok);
+        QCOMPARE(exactOk.url, maxAscii);
+        QCOMPARE(static_cast<int>(exactOk.url.toUcs4().size()), 2048);
+
+        // The cap applies to the raw string before trimming, matching JSON Schema maxLength.
+        const YouTubeUrl::Result paddedTooLong =
             YouTubeUrl::validate(QStringLiteral("   ") + maxAscii + QStringLiteral("  "));
-        QVERIFY(trimmedOk.ok);
-        QCOMPARE(trimmedOk.url, maxAscii);
-        QCOMPARE(static_cast<int>(trimmedOk.url.toUcs4().size()), 2048);
+        QVERIFY(!paddedTooLong.ok);
+        QVERIFY(paddedTooLong.url.isEmpty());
+
+        const YouTubeUrl::Result paddedShort = YouTubeUrl::validate(
+            QStringLiteral("  https://youtu.be/dQw4w9WgXcQ  "));
+        QVERIFY(paddedShort.ok);
+        QCOMPARE(paddedShort.url, QStringLiteral("https://youtu.be/dQw4w9WgXcQ"));
 
         const YouTubeUrl::Result tooLong = YouTubeUrl::validate(maxAscii + QLatin1Char('a'));
         QVERIFY(!tooLong.ok);
@@ -3157,6 +3284,298 @@ private slots:
         QCOMPARE(player.positionMs(), 0);
     }
 
+    void ytPlayerPreservesDurationAfterEofUnavailableEvent() {
+        FakePlayerEnv env;
+        qputenv("BARS_FAKE_MPV_DURATION_MS", "300");
+        const QString url = QStringLiteral("https://youtu.be/dQw4w9WgXcQ");
+
+        YtPlayer player;
+        QVERIFY(player.playUrl(url));
+        QTRY_COMPARE(player.playbackState(), QStringLiteral("playing"));
+        QTRY_COMPARE(player.durationMs(), 300);
+        QSignalSpy durationSpy(&player, &YtPlayer::durationChanged);
+        QTRY_COMPARE_WITH_TIMEOUT(player.playbackState(), QStringLiteral("idle"), 3000);
+        // Let the trailing duration-unavailable property-change arrive and be handled.
+        QTest::qWait(150);
+        QCOMPARE(player.durationMs(), 300);
+        QCOMPARE(player.positionMs(), 0);
+        QCOMPARE(player.playbackState(), QStringLiteral("idle"));
+        for (const QList<QVariant> &arguments : durationSpy)
+            QVERIFY2(arguments.at(0).toInt() >= 0, "duration was reset to -1 at EOF");
+    }
+
+    void ytPlayerReplacingPausedTrackResumesPlaying() {
+        FakePlayerEnv env;
+        qputenv("BARS_FAKE_MPV_DURATION_MS", "10000");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString logPath = dir.filePath(QStringLiteral("ipc.log"));
+        qputenv("BARS_FAKE_MPV_LOG", logPath.toUtf8());
+        const QString urlA = QStringLiteral("https://youtu.be/dQw4w9WgXcQ");
+        const QString urlB = QStringLiteral("https://youtu.be/abcdefghijk");
+
+        YtPlayer player;
+        QVERIFY(player.playUrl(urlA));
+        QTRY_COMPARE(player.playbackState(), QStringLiteral("playing"));
+        QTRY_COMPARE(player.durationMs(), 10000);
+        player.togglePause();
+        QCOMPARE(player.playbackState(), QStringLiteral("paused"));
+        QTRY_VERIFY(hasSetProperty(loggedCommands(logPath), QStringLiteral("pause"), QJsonValue(true)));
+
+        QVERIFY(player.playUrl(urlB));
+        QCOMPARE(player.playbackState(), QStringLiteral("loading"));
+        QCOMPARE(player.trackUrl(), urlB);
+        QTRY_COMPARE(player.playbackState(), QStringLiteral("playing"));
+        QTRY_COMPARE(countCommands(logPath, QStringLiteral("loadfile")), 2);
+        int loadfiles = 0;
+        bool pauseFalseAfterSecondLoad = false;
+        for (const QJsonArray &command : loggedCommands(logPath)) {
+            if (!command.isEmpty() && command.at(0).toString() == QLatin1String("loadfile")) {
+                ++loadfiles;
+            } else if (loadfiles >= 2 && command.size() >= 3
+                       && command.at(0).toString() == QLatin1String("set_property")
+                       && command.at(1).toString() == QLatin1String("pause")
+                       && command.at(2).isBool() && !command.at(2).toBool()) {
+                pauseFalseAfterSecondLoad = true;
+            }
+        }
+        QVERIFY(pauseFalseAfterSecondLoad);
+        // The fake's pause property persists across loadfile; only an explicit
+        // pause=false lets the new track advance.
+        QTRY_VERIFY_WITH_TIMEOUT(player.positionMs() > 0, 2000);
+        QCOMPARE(player.trackUrl(), urlB);
+        QCOMPARE(player.playerError(), QString());
+    }
+
+    void ytPlayerMissingToolsStopsExistingPlayer() {
+        FakePlayerEnv env;
+        qputenv("BARS_FAKE_MPV_DURATION_MS", "10000");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString argvLog = dir.filePath(QStringLiteral("argv.log"));
+        qputenv("BARS_FAKE_MPV_ARGV_LOG", argvLog.toUtf8());
+        const QString url = QStringLiteral("https://youtu.be/dQw4w9WgXcQ");
+
+        YtPlayer player;
+        QVERIFY(player.playUrl(url));
+        QTRY_COMPARE(player.playbackState(), QStringLiteral("playing"));
+        QTRY_VERIFY(readArgvLog(argvLog).size() >= 14);
+        QString socketPath;
+        for (const QString &arg : readArgvLog(argvLog)) {
+            if (arg.startsWith(QStringLiteral("--input-ipc-server=")))
+                socketPath = arg.mid(QStringLiteral("--input-ipc-server=").size());
+        }
+        QVERIFY(!socketPath.isEmpty());
+        QVERIFY(processHasSocket(socketPath));
+
+        const QString missing = dir.filePath(QStringLiteral("missing-ytdlp"));
+        qputenv("BARS_YTDLP_BIN", missing.toUtf8());
+        QVERIFY(!player.playUrl(url));
+        QCOMPARE(player.playbackState(), QStringLiteral("error"));
+        QCOMPARE(player.playerError(), QStringLiteral("Playback unavailable: missing yt-dlp."));
+        QCOMPARE(player.trackUrl(), url);
+        QCOMPARE(player.positionMs(), 0);
+        QCOMPARE(player.durationMs(), -1);
+        QTRY_VERIFY(!processHasSocket(socketPath));
+        QTRY_VERIFY(!QFileInfo::exists(socketPath));
+
+        qputenv("BARS_YTDLP_BIN", fakePlayerPath().toUtf8());
+        QVERIFY(player.playUrl(url));
+        QTRY_COMPARE(player.playbackState(), QStringLiteral("playing"));
+        QCOMPARE(player.playerError(), QString());
+    }
+
+    void ytPlayerIgnoresStaleEofWhileReplacingTrack() {
+        FakePlayerEnv env;
+        qputenv("BARS_FAKE_MPV_DURATION_MS", "5000");
+        qputenv("BARS_FAKE_MPV_STALE_EOF_ON_RELOAD", "1");
+        const QString urlA = QStringLiteral("https://youtu.be/dQw4w9WgXcQ");
+        const QString urlB = QStringLiteral("https://youtu.be/abcdefghijk");
+
+        YtPlayer player;
+        QVERIFY(player.playUrl(urlA));
+        QTRY_COMPARE(player.playbackState(), QStringLiteral("playing"));
+        QTRY_COMPARE(player.durationMs(), 5000);
+
+        QVERIFY(player.playUrl(urlB));
+        QCOMPARE(player.playbackState(), QStringLiteral("loading"));
+        QTRY_COMPARE(player.playbackState(), QStringLiteral("playing"));
+        QTRY_COMPARE(player.durationMs(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(player.positionMs() > 0, 2000);
+        QCOMPARE(player.trackUrl(), urlB);
+        QCOMPARE(player.playerError(), QString());
+    }
+
+    void ytPlayerReportsLoadfileReplyError() {
+        FakePlayerEnv env;
+        qputenv("BARS_FAKE_MPV_LOAD_REPLY_FAIL", "1");
+        const QString url = QStringLiteral("https://youtu.be/dQw4w9WgXcQ");
+
+        YtPlayer player;
+        QVERIFY(player.playUrl(url));
+        QTRY_COMPARE(player.playbackState(), QStringLiteral("error"));
+        QCOMPARE(player.playerError(), QStringLiteral("The track could not be played."));
+        QCOMPARE(player.positionMs(), 0);
+        QCOMPARE(player.durationMs(), -1);
+        QCOMPARE(player.trackUrl(), url);
+
+        qunsetenv("BARS_FAKE_MPV_LOAD_REPLY_FAIL");
+        player.togglePause();
+        QTRY_COMPARE(player.playbackState(), QStringLiteral("playing"));
+        QCOMPARE(player.playerError(), QString());
+    }
+
+    void ytPlayerHandlesPartialAndMultipleJsonLinesPerRead() {
+        FakePlayerEnv env;
+        qputenv("BARS_FAKE_MPV_DURATION_MS", "4000");
+        qputenv("BARS_FAKE_MPV_SPLIT_FRAMING", "1");
+        const QString url = QStringLiteral("https://youtu.be/dQw4w9WgXcQ");
+
+        YtPlayer player;
+        QVERIFY(player.playUrl(url));
+        QTRY_COMPARE_WITH_TIMEOUT(player.playbackState(), QStringLiteral("playing"), 2000);
+        QTRY_COMPARE(player.durationMs(), 4000);
+        QTRY_VERIFY_WITH_TIMEOUT(player.positionMs() > 0, 2000);
+        QCOMPARE(player.playerError(), QString());
+    }
+
+    void fakeMpvMatchesRealMpvEofDurationAndPausePersistence() {
+        FakePlayerEnv env;
+        qputenv("BARS_FAKE_MPV_DURATION_MS", "300");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString socketPath = dir.filePath(QStringLiteral("fake-ipc.sock"));
+
+        QProcess fake;
+        fake.start(fakePlayerPath(), {QStringLiteral("--input-ipc-server=") + socketPath});
+        QVERIFY(fake.waitForStarted(1000));
+        auto cleanup = qScopeGuard([&] {
+            fake.kill();
+            fake.waitForFinished(1000);
+        });
+
+        QLocalSocket client;
+        for (int attempt = 0; attempt < 100 && client.state() != QLocalSocket::ConnectedState; ++attempt) {
+            client.connectToServer(socketPath);
+            if (client.waitForConnected(50))
+                break;
+            QTest::qWait(20);
+        }
+        QCOMPARE(client.state(), QLocalSocket::ConnectedState);
+
+        auto send = [&](const QByteArray &line) {
+            client.write(line + '\n');
+            client.flush();
+            client.waitForBytesWritten(200);
+        };
+        QByteArray buffer;
+        QList<QJsonObject> events;
+        auto drain = [&]() {
+            buffer.append(client.readAll());
+            int newline = buffer.indexOf('\n');
+            while (newline >= 0) {
+                QByteArray line = buffer.left(newline);
+                buffer.remove(0, newline + 1);
+                if (line.endsWith('\r'))
+                    line.chop(1);
+                const QJsonDocument document = QJsonDocument::fromJson(line);
+                if (document.isObject())
+                    events.append(document.object());
+                newline = buffer.indexOf('\n');
+            }
+        };
+        auto commandLine = [](const QJsonArray &command, int requestId) {
+            QJsonObject object;
+            object.insert(QStringLiteral("command"), command);
+            object.insert(QStringLiteral("request_id"), requestId);
+            return QJsonDocument(object).toJson(QJsonDocument::Compact);
+        };
+
+        send(commandLine(QJsonArray{QStringLiteral("loadfile"),
+                                    QStringLiteral("https://youtu.be/dQw4w9WgXcQ"),
+                                    QStringLiteral("replace")}, 1));
+        auto sawEofThenUnavailableDuration = [&]() {
+            drain();
+            bool sawEof = false;
+            for (const QJsonObject &object : events) {
+                const QString event = object.value(QStringLiteral("event")).toString();
+                if (event == QLatin1String("end-file")
+                    && object.value(QStringLiteral("reason")).toString() == QLatin1String("eof")) {
+                    sawEof = true;
+                } else if (sawEof && event == QLatin1String("property-change")
+                           && object.value(QStringLiteral("id")).toInt() == 2
+                           && object.value(QStringLiteral("name")).toString() == QLatin1String("duration")
+                           && !object.contains(QStringLiteral("data"))) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(sawEofThenUnavailableDuration(), 3000);
+
+        const int beforePause = events.size();
+        send(commandLine(QJsonArray{QStringLiteral("set_property"), QStringLiteral("pause"), true}, 2));
+        auto sawPause = [&](int from, bool value) {
+            drain();
+            for (int i = from; i < events.size(); ++i) {
+                const QJsonObject &object = events.at(i);
+                if (object.value(QStringLiteral("event")).toString() == QLatin1String("property-change")
+                    && object.value(QStringLiteral("id")).toInt() == 3
+                    && object.value(QStringLiteral("data")).isBool()
+                    && object.value(QStringLiteral("data")).toBool() == value)
+                    return true;
+            }
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(sawPause(beforePause, true), 1000);
+
+        const int beforeReload = events.size();
+        send(commandLine(QJsonArray{QStringLiteral("loadfile"),
+                                    QStringLiteral("https://youtu.be/abcdefghijk"),
+                                    QStringLiteral("replace")}, 3));
+        auto sawFileLoaded = [&]() {
+            drain();
+            for (int i = beforeReload; i < events.size(); ++i) {
+                if (events.at(i).value(QStringLiteral("event")).toString() == QLatin1String("file-loaded"))
+                    return true;
+            }
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(sawFileLoaded(), 1000);
+        QTest::qWait(350);
+        drain();
+        bool pauseEventAfterReload = false;
+        bool advancedAfterReload = false;
+        for (int i = beforeReload; i < events.size(); ++i) {
+            const QJsonObject &object = events.at(i);
+            if (object.value(QStringLiteral("event")).toString() != QLatin1String("property-change"))
+                continue;
+            const int id = object.value(QStringLiteral("id")).toInt();
+            if (id == 3 && object.value(QStringLiteral("name")).toString() == QLatin1String("pause"))
+                pauseEventAfterReload = true;
+            if (id == 1 && object.value(QStringLiteral("data")).toDouble() > 0.0)
+                advancedAfterReload = true;
+        }
+        QVERIFY2(!pauseEventAfterReload, "fake emitted a pause event across loadfile");
+        QVERIFY2(!advancedAfterReload, "fake advanced time-pos while paused across loadfile");
+
+        const int beforeUnpause = events.size();
+        send(commandLine(QJsonArray{QStringLiteral("set_property"), QStringLiteral("pause"), false}, 4));
+        QTRY_VERIFY_WITH_TIMEOUT(sawPause(beforeUnpause, false), 1000);
+        auto sawPositionAdvance = [&]() {
+            drain();
+            for (int i = beforeUnpause; i < events.size(); ++i) {
+                const QJsonObject &object = events.at(i);
+                if (object.value(QStringLiteral("event")).toString() == QLatin1String("property-change")
+                    && object.value(QStringLiteral("id")).toInt() == 1
+                    && object.value(QStringLiteral("data")).toDouble() > 0.0)
+                    return true;
+            }
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(sawPositionAdvance(), 2000);
+    }
+
     void structurePlanParsesYoutubeField() {
         const QString url = QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123&t=42s#ref");
         const QByteArray withYoutube =
@@ -3202,6 +3621,13 @@ private slots:
         const QString longYoutube(2049, QChar('a'));
         expectError("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"T\",\"youtube\":\"" + longYoutube.toUtf8()
                         + "\",\"sections\":[{\"label\":\"A\",\"kind\":\"verse\",\"bars\":2}]}",
+                    "out_of_range", "$.youtube", "$.youtube: must be at most 2048 characters");
+
+        const QString capBase = QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgXcQ&x=");
+        const QString maxRaw = capBase + QString(YouTubeUrl::kMaxUrlChars - capBase.size(), QLatin1Char('a'));
+        QCOMPARE(static_cast<int>(maxRaw.toUcs4().size()), 2048);
+        expectError("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"T\",\"youtube\":\"  " + maxRaw.toUtf8()
+                        + "  \",\"sections\":[{\"label\":\"A\",\"kind\":\"verse\",\"bars\":2}]}",
                     "out_of_range", "$.youtube", "$.youtube: must be at most 2048 characters");
 
         expectError(R"({"schema":"bars.structure-plan/v1","title":"T","bpm":300,"youtube":7,"sections":{}})",
