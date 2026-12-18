@@ -153,6 +153,43 @@ bool hasSeek(const QList<QJsonArray> &commands, double seconds) {
     return false;
 }
 
+int countCommands(const QString &logPath, const QString &name) {
+    int count = 0;
+    for (const QJsonArray &command : loggedCommands(logPath)) {
+        if (!command.isEmpty() && command.at(0).toString() == name)
+            ++count;
+    }
+    return count;
+}
+
+QPoint itemCenter(QQuickItem *target) {
+    return target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint();
+}
+
+void typeText(QQuickWindow *window, const QString &text) {
+    for (const QChar ch : text)
+        QTest::keyClick(window, ch.toLatin1());
+}
+
+bool itemTreeHasText(QQuickItem *from, const QString &text) {
+    if (from->property("text").toString() == text)
+        return true;
+    for (QQuickItem *child : from->childItems())
+        if (itemTreeHasText(child, text))
+            return true;
+    return false;
+}
+
+bool windowHasText(QQuickWindow *window, const QString &text) {
+    if (itemTreeHasText(window->contentItem(), text))
+        return true;
+    for (QQuickItem *item : window->findChildren<QQuickItem *>()) {
+        if (item->property("text").toString() == text)
+            return true;
+    }
+    return false;
+}
+
 bool processHasSocket(const QString &socketPath) {
 #ifdef Q_OS_LINUX
     const QByteArray needle = socketPath.toUtf8();
@@ -686,6 +723,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -836,6 +874,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -919,6 +958,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -998,6 +1038,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -1066,6 +1107,7 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -1123,6 +1165,437 @@ private slots:
         QTRY_VERIFY(editor->hasActiveFocus());
         QCOMPARE(editor->property("text").toString(), textBefore);
         QVERIFY(!backend.dirty());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void transportWindowShowsStripAndControlsPlayback() {
+        FakePlayerEnv env;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString argvLog = dir.filePath(QStringLiteral("argv.log"));
+        qputenv("BARS_FAKE_MPV_ARGV_LOG", argvLog.toUtf8());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString url = QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        const QString lyricsPath = dir.filePath(QStringLiteral("beat.txt"));
+        const QString lyrics = QStringLiteral("linha um\nlinha dois\nlinha tres");
+        QVERIFY(write(lyricsPath, lyrics.toUtf8()));
+        const QString planJson = QStringLiteral("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"Beat\","
+                                                "\"youtube\":\"%1\",\"sections\":[{\"label\":\"Verso\","
+                                                "\"kind\":\"verse\",\"bars\":3}]}").arg(url);
+        QVERIFY(write(lyricsPath + QStringLiteral(".bars.json"), planJson.toUtf8()));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *strip = item(window->contentItem(), "transportStrip");
+        QVERIFY(strip);
+        QVERIFY(strip->isVisible());
+        auto *field = item(window->contentItem(), "trackUrlField");
+        QVERIFY(field);
+        QVERIFY(field->isVisible());
+        QCOMPARE(field->property("text").toString(), url);
+        QCOMPARE(backend.player()->playbackState(), QStringLiteral("idle"));
+        QTest::qWait(150);
+        QVERIFY(!QFileInfo::exists(argvLog));
+
+        auto *editor = item(window->contentItem(), "editor");
+        QVERIFY(editor);
+        const QString fileBefore = backend.filePath();
+        QCOMPARE(editor->property("text").toString(), lyrics);
+        QVERIFY(!backend.dirty());
+
+        field->forceActiveFocus();
+        QTRY_VERIFY(field->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("playing"));
+        auto *playButton = item(window->contentItem(), "playPauseButton");
+        QVERIFY(playButton);
+        QTRY_COMPARE(playButton->property("text").toString(), QStringLiteral("Pause"));
+        auto *durationLabel = item(window->contentItem(), "durationLabel");
+        QVERIFY(durationLabel);
+        QTRY_COMPARE(durationLabel->property("text").toString(), QStringLiteral("3:00"));
+        auto *positionLabel = item(window->contentItem(), "positionLabel");
+        QVERIFY(positionLabel);
+        QTRY_VERIFY_WITH_TIMEOUT(positionLabel->property("text").toString() != QStringLiteral("0:00"), 4000);
+        auto *seekSlider = item(window->contentItem(), "seekSlider");
+        QVERIFY(seekSlider);
+        QTRY_VERIFY(seekSlider->isEnabled());
+        QCOMPARE(editor->property("text").toString(), lyrics);
+        QVERIFY(!backend.dirty());
+        QCOMPARE(backend.filePath(), fileBefore);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void transportWindowSeekDragReleaseAndLoop() {
+        FakePlayerEnv env;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString logPath = dir.filePath(QStringLiteral("ipc.log"));
+        qputenv("BARS_FAKE_MPV_LOG", logPath.toUtf8());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString url = QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        const QString lyricsPath = dir.filePath(QStringLiteral("drag.txt"));
+        QVERIFY(write(lyricsPath, "linha unica\n"));
+        const QString planJson = QStringLiteral("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"Drag\","
+                                                "\"youtube\":\"%1\",\"sections\":[{\"label\":\"Verso\","
+                                                "\"kind\":\"verse\",\"bars\":1}]}").arg(url);
+        QVERIFY(write(lyricsPath + QStringLiteral(".bars.json"), planJson.toUtf8()));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *strip = item(window->contentItem(), "transportStrip");
+        QVERIFY(strip);
+        auto *playButton = item(window->contentItem(), "playPauseButton");
+        QVERIFY(playButton);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(playButton));
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("playing"));
+        QTRY_VERIFY(backend.player()->durationMs() > 0);
+
+        auto *seekSlider = item(window->contentItem(), "seekSlider");
+        QVERIFY(seekSlider);
+        QTRY_VERIFY(seekSlider->isEnabled());
+        const int durationMs = backend.player()->durationMs();
+        QCOMPARE(countCommands(logPath, QStringLiteral("seek")), 0);
+        const QPoint pressPoint =
+            seekSlider->mapToScene(QPointF(seekSlider->width() * 0.50, seekSlider->height() / 2)).toPoint();
+        const QPoint movePoint =
+            seekSlider->mapToScene(QPointF(seekSlider->width() * 0.60, seekSlider->height() / 2)).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, pressPoint);
+        QTRY_VERIFY(seekSlider->property("pressed").toBool());
+        QTest::mouseMove(window, movePoint);
+        QTRY_VERIFY(strip->property("dragMs").toDouble() > durationMs * 0.20);
+        const int dragTargetMs = qRound(strip->property("dragMs").toDouble());
+        const int previewSeconds = dragTargetMs / 1000;
+        const QString previewText =
+            QStringLiteral("%1:%2").arg(previewSeconds / 60).arg(previewSeconds % 60, 2, 10, QLatin1Char('0'));
+        auto *positionLabel = item(window->contentItem(), "positionLabel");
+        QVERIFY(positionLabel);
+        QTRY_COMPARE(positionLabel->property("text").toString(), previewText);
+        QTest::qWait(100);
+        QCOMPARE(countCommands(logPath, QStringLiteral("seek")), 0);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, movePoint);
+        QTRY_COMPARE(countCommands(logPath, QStringLiteral("seek")), 1);
+        const int expectedMs = std::clamp(dragTargetMs, 0, durationMs);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(backend.player()->positionMs() - expectedMs) <= 5, 2000);
+
+        auto *loopButton = item(window->contentItem(), "loopButton");
+        QVERIFY(loopButton);
+        QVERIFY(loopButton->isVisible());
+        const QString stateBeforeLoop = backend.player()->playbackState();
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(loopButton));
+        QTRY_VERIFY(backend.player()->loopEnabled());
+        QTRY_VERIFY(loopButton->property("checked").toBool());
+        QCOMPARE(backend.player()->playbackState(), stateBeforeLoop);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(loopButton));
+        QTRY_VERIFY(!backend.player()->loopEnabled());
+        QTRY_VERIFY(!loopButton->property("checked").toBool());
+        QCOMPARE(backend.player()->playbackState(), stateBeforeLoop);
+
+        auto *volumeSlider = item(window->contentItem(), "volumeSlider");
+        QVERIFY(volumeSlider);
+        QVERIFY(volumeSlider->isVisible());
+        QVERIFY(volumeSlider->width() >= 70);
+        const QPoint volumePress =
+            volumeSlider->mapToScene(QPointF(volumeSlider->width() * 0.20, volumeSlider->height() / 2)).toPoint();
+        const QPoint volumeMove =
+            volumeSlider->mapToScene(QPointF(volumeSlider->width() * 0.60, volumeSlider->height() / 2)).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, volumePress);
+        QTest::mouseMove(window, volumeMove);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, volumeMove);
+        QTRY_VERIFY(backend.player()->volume() > 0 && backend.player()->volume() < 100);
+        QTRY_VERIFY(hasSetProperty(loggedCommands(logPath), QStringLiteral("volume"),
+                                  QJsonValue(backend.player()->volume())));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void transportWindowShowsPlayerErrors() {
+        FakePlayerEnv env;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString url = QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        const QString lyricsPath = dir.filePath(QStringLiteral("errors.txt"));
+        const QString lyrics = QStringLiteral("linha um\nlinha dois");
+        QVERIFY(write(lyricsPath, lyrics.toUtf8()));
+        const QString planJson = QStringLiteral("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"Errors\","
+                                                "\"youtube\":\"%1\",\"sections\":[{\"label\":\"Verso\","
+                                                "\"kind\":\"verse\",\"bars\":2}]}").arg(url);
+        QVERIFY(write(lyricsPath + QStringLiteral(".bars.json"), planJson.toUtf8()));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *editor = item(window->contentItem(), "editor");
+        QVERIFY(editor);
+        auto *field = item(window->contentItem(), "trackUrlField");
+        QVERIFY(field);
+        auto *errorLabel = item(window->contentItem(), "transportError");
+        QVERIFY(errorLabel);
+        auto *dismiss = item(window->contentItem(), "transportErrorDismiss");
+        QVERIFY(dismiss);
+        QTRY_VERIFY(!backend.dirty());
+        const QString textBefore = editor->property("text").toString();
+        const QString pathBefore = backend.filePath();
+
+        // (a) Invalid URL typed into the field and submitted with Enter.
+        QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+        QTRY_VERIFY(field->hasActiveFocus());
+        QTRY_VERIFY(!field->property("selectedText").toString().isEmpty());
+        typeText(window, QStringLiteral("notayoutubelink"));
+        QCOMPARE(field->property("text").toString(), QStringLiteral("notayoutubelink"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.player()->playerError(), QStringLiteral("A YouTube link is required."));
+        QTRY_VERIFY(errorLabel->isVisible());
+        QCOMPARE(errorLabel->property("text").toString(), QStringLiteral("A YouTube link is required."));
+        QCOMPARE(editor->property("text").toString(), textBefore);
+        QVERIFY(!backend.dirty());
+        QCOMPARE(backend.filePath(), pathBefore);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(dismiss));
+        QTRY_VERIFY(!errorLabel->isVisible());
+        QCOMPARE(backend.player()->playerError(), QString());
+        QCOMPARE(editor->property("text").toString(), textBefore);
+        QVERIFY(!backend.dirty());
+
+        // (b) Missing mpv tool: valid URL is refused, the error names mpv.
+        const QString missingTool = dir.filePath(QStringLiteral("missing-mpv"));
+        qputenv("BARS_MPV_BIN", missingTool.toUtf8());
+        const QString validUrl = QStringLiteral("https://youtu.be/abcdefghijk");
+        field->forceActiveFocus();
+        QTRY_VERIFY(field->hasActiveFocus());
+        field->setProperty("text", validUrl);
+        QCOMPARE(field->property("text").toString(), validUrl);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.player()->playerError(), QStringLiteral("Playback unavailable: missing mpv."));
+        QTRY_VERIFY(errorLabel->isVisible());
+        QCOMPARE(errorLabel->property("text").toString(), QStringLiteral("Playback unavailable: missing mpv."));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(dismiss));
+        QTRY_VERIFY(!errorLabel->isVisible());
+        QCOMPARE(backend.player()->playerError(), QString());
+
+        // The editor remains usable after playback errors.
+        editor->forceActiveFocus();
+        QTRY_VERIFY(editor->hasActiveFocus());
+        const int end = editor->property("length").toInt();
+        QVERIFY(QMetaObject::invokeMethod(editor, "insert", Q_ARG(int, end),
+                                          Q_ARG(QString, QStringLiteral("\nsegue o jogo"))));
+        QTRY_VERIFY(editor->property("text").toString().endsWith(QStringLiteral("segue o jogo")));
+        QVERIFY(backend.dirty());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void transportWindowShortcutsFocusUrlAndTogglePlayback() {
+        FakePlayerEnv env;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString url = QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        const QString lyricsPath = dir.filePath(QStringLiteral("shortcuts.txt"));
+        const QString lyrics = QStringLiteral("linha um\nlinha dois");
+        QVERIFY(write(lyricsPath, lyrics.toUtf8()));
+        const QString planJson = QStringLiteral("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"Keys\","
+                                                "\"youtube\":\"%1\",\"sections\":[{\"label\":\"Verso\","
+                                                "\"kind\":\"verse\",\"bars\":2}]}").arg(url);
+        QVERIFY(write(lyricsPath + QStringLiteral(".bars.json"), planJson.toUtf8()));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *editor = item(window->contentItem(), "editor");
+        QVERIFY(editor);
+        auto *field = item(window->contentItem(), "trackUrlField");
+        QVERIFY(field);
+        auto *playButton = item(window->contentItem(), "playPauseButton");
+        QVERIFY(playButton);
+        editor->forceActiveFocus();
+        QTRY_VERIFY(editor->hasActiveFocus());
+
+        QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+        QTRY_VERIFY(field->hasActiveFocus());
+        QTRY_COMPARE(field->property("selectedText").toString(), url);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QCOMPARE(field->property("text").toString(), url);
+        QCOMPARE(editor->property("text").toString(), lyrics);
+
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("playing"));
+        QTRY_COMPARE(playButton->property("text").toString(), QStringLiteral("Pause"));
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("paused"));
+        QTRY_COMPARE(playButton->property("text").toString(), QStringLiteral("Play"));
+
+        auto *help = window->findChild<QObject *>("help");
+        QVERIFY(help);
+        QTest::keyClick(window, Qt::Key_F1);
+        QTRY_VERIFY(help->property("opened").toBool());
+        QTRY_VERIFY(windowHasText(window, QStringLiteral("Ctrl+L")));
+        QTRY_VERIFY(windowHasText(window, QStringLiteral("Focus the track URL field")));
+        QTRY_VERIFY(windowHasText(window, QStringLiteral("Ctrl+Shift+Space")));
+        QTRY_VERIFY(windowHasText(window, QStringLiteral("Play or pause the track")));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void transportWindowLoadsWithoutQmlWarnings() {
+        FakePlayerEnv env;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString url = QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        const QString lyricsPath = dir.filePath(QStringLiteral("warnings.txt"));
+        QVERIFY(write(lyricsPath, "linha um\nlinha dois\n"));
+        const QString planJson = QStringLiteral("{\"schema\":\"bars.structure-plan/v1\",\"title\":\"Clean\","
+                                                "\"youtube\":\"%1\",\"sections\":[{\"label\":\"Verso\","
+                                                "\"kind\":\"verse\",\"bars\":2}]}").arg(url);
+        QVERIFY(write(lyricsPath + QStringLiteral(".bars.json"), planJson.toUtf8()));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *field = item(window->contentItem(), "trackUrlField");
+        QVERIFY(field);
+        QCOMPARE(field->property("text").toString(), url);
+        auto *playButton = item(window->contentItem(), "playPauseButton");
+        QVERIFY(playButton);
+        auto *errorLabel = item(window->contentItem(), "transportError");
+        QVERIFY(errorLabel);
+        auto *dismiss = item(window->contentItem(), "transportErrorDismiss");
+        QVERIFY(dismiss);
+
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("playing"));
+        QTRY_COMPARE(playButton->property("text").toString(), QStringLiteral("Pause"));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(playButton));
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("paused"));
+        QTRY_COMPARE(playButton->property("text").toString(), QStringLiteral("Play"));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(playButton));
+        QTRY_COMPARE(backend.player()->playbackState(), QStringLiteral("playing"));
+
+        QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+        QTRY_VERIFY(field->hasActiveFocus());
+        typeText(window, QStringLiteral("notayoutubelink"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.player()->playerError(), QStringLiteral("A YouTube link is required."));
+        QTRY_VERIFY(errorLabel->isVisible());
+        QCOMPARE(errorLabel->property("text").toString(), QStringLiteral("A YouTube link is required."));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(dismiss));
+        QTRY_VERIFY(!errorLabel->isVisible());
+        QTest::qWait(150);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
