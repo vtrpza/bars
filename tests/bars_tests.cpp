@@ -6822,6 +6822,120 @@ private slots:
         QVERIFY(backend.errorMessage().contains(QStringLiteral("$.bpm")));
     }
 
+    void backendPlanBpmOverridesInlineHeaderForDensity() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        const QString lyric = QStringLiteral(
+            "- BPM exato : 128 BPM\n"
+            "[Verso 1]\n"
+            "um dois três quatro cinco seis sete oito nove dez\n");
+        const QString plan92 = R"({"schema":"bars.structure-plan/v1","title":"P92","bpm":92,"sections":[{"label":"Verso 1","kind":"verse","bars":2}]})";
+        const QString planNoBpm = R"({"schema":"bars.structure-plan/v1","title":"PN","sections":[{"label":"Verso 1","kind":"verse","bars":2}]})";
+        const int syllables = Phonetics::analyzeDocument(lyric, 125).lines.at(2).syllables;
+        QVERIFY(syllables > 0);
+        const int expected92 = static_cast<int>(Phonetics::densityForSyllables(syllables, 92));
+        const int expected128 = static_cast<int>(Phonetics::densityForSyllables(syllables, 128));
+        QVERIFY2(expected92 != expected128, "fixture line must discriminate 92 vs 128 density");
+        auto densityAt = [&](Backend &b, int line) {
+            const QVariantList metrics = b.lineMetrics();
+            return line < metrics.size() ? metrics.at(line).toMap().value(QStringLiteral("density")).toInt() : -1;
+        };
+
+        // Sidecar bpm 92 wins over the inline 128 header for gutter density too.
+        const QString sidecar92 = dir.filePath(QStringLiteral("sidecar92.txt"));
+        QVERIFY(write(sidecar92, lyric.toUtf8()));
+        QVERIFY(write(sidecar92 + QStringLiteral(".bars.json"), plan92.toUtf8()));
+        QVERIFY(backend.openPath(sidecar92));
+        QCOMPARE(backend.bpm(), 92);
+        QCOMPARE(densityAt(backend, 2), expected92);
+
+        // Explicit loadPlan with bpm 92 while a header-128 lyric is open sets density to 92.
+        const QString headerOnly = dir.filePath(QStringLiteral("headeronly.txt"));
+        QVERIFY(write(headerOnly, lyric.toUtf8()));
+        QVERIFY(backend.openPath(headerOnly));
+        QCOMPARE(backend.bpm(), 128);
+        QCOMPARE(densityAt(backend, 2), expected128);
+        const QString planFile = dir.filePath(QStringLiteral("plan92.bars.json"));
+        QVERIFY(write(planFile, plan92.toUtf8()));
+        QVERIFY(backend.loadPlan(planFile));
+        QCOMPARE(backend.bpm(), 92);
+        QCOMPARE(densityAt(backend, 2), expected92);
+
+        // Existing inline header rule stays intact when the plan carries no bpm or is invalid.
+        const QString noBpm = dir.filePath(QStringLiteral("nobpm.txt"));
+        QVERIFY(write(noBpm, lyric.toUtf8()));
+        QVERIFY(write(noBpm + QStringLiteral(".bars.json"), planNoBpm.toUtf8()));
+        QVERIFY(backend.openPath(noBpm));
+        QCOMPARE(backend.bpm(), 128);
+        QCOMPARE(densityAt(backend, 2), expected128);
+
+        const QString invalid = dir.filePath(QStringLiteral("invalid.txt"));
+        QVERIFY(write(invalid, lyric.toUtf8()));
+        QVERIFY(write(invalid + QStringLiteral(".bars.json"),
+                      R"({"schema":"bars.structure-plan/v1","title":"Bad","bpm":300,"sections":[{"label":"Verso 1","kind":"verse","bars":2}]})"));
+        QVERIFY(backend.openPath(invalid));
+        QCOMPARE(backend.bpm(), 128);
+        QCOMPARE(densityAt(backend, 2), expected128);
+    }
+
+    void nadaGutterDensityUsesAdoptedPlanBpmOverInlineHeader() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+        const QString lyric = QStringLiteral(
+            "- BPM exato : 128 BPM\n"
+            "[Verso 1]\n"
+            "um dois três quatro cinco seis sete oito nove dez\n");
+        const QString headerPath = dir.filePath(QStringLiteral("header.txt"));
+        QVERIFY(write(headerPath, lyric.toUtf8()));
+        const QString planPath = dir.filePath(QStringLiteral("plan92.bars.json"));
+        QVERIFY(write(planPath, R"({"schema":"bars.structure-plan/v1","title":"P92","bpm":92,"sections":[{"label":"Verso 1","kind":"verse","bars":2}]})"));
+        const int syllables = Phonetics::analyzeDocument(lyric, 125).lines.at(2).syllables;
+        const int expected92 = static_cast<int>(Phonetics::densityForSyllables(syllables, 92));
+        const int expected128 = static_cast<int>(Phonetics::densityForSyllables(syllables, 128));
+        QVERIFY2(expected92 != expected128, "fixture line must discriminate 92 vs 128 density");
+        QVERIFY(backend.openPath(headerPath));
+        QCOMPARE(backend.bpm(), 128);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *gutter = item(window->contentItem(), "gutter");
+        QVERIFY(gutter);
+        auto gutterDensity = [&](int line) {
+            const QVariantList metrics = gutter->property("lineMetrics").toList();
+            return line < metrics.size() ? metrics.at(line).toMap().value(QStringLiteral("density")).toInt() : -1;
+        };
+        QTRY_COMPARE(gutterDensity(2), expected128);
+
+        // Adopting a plan bpm while the header-128 lyric is open recomputes the QML gutter.
+        QVERIFY(backend.loadPlan(planPath));
+        QCOMPARE(backend.bpm(), 92);
+        QTRY_COMPARE(gutterDensity(2), expected92);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
     void backendExplicitLoadPlanAppliesBpm() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

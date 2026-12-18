@@ -149,7 +149,7 @@ void Backend::attachStencilDocument(QQuickTextDocument *quickDoc) {
         m_stencilHighlighter->setDimmed(true);
         m_stencilHighlighter->setMode(RapHighlighter::AutoMode);
         if (!m_stencilText.isEmpty()) {
-            m_stencilAnalysis = Phonetics::analyzeDocument(m_stencilText, m_bpm);
+            m_stencilAnalysis = Phonetics::analyzeDocument(m_stencilText, m_bpm, m_planBpmActive);
             m_stencilHighlighter->setAnalysis(m_stencilAnalysis);
         }
     }
@@ -207,8 +207,12 @@ bool Backend::openPath(const QString &path) {
     if (!sidecarError.isEmpty())
         setError(sidecarError);
 
+    // Adopted plan bpm owns the working BPM for this document; otherwise the inline
+    // lyric-sheet BPM header rule applies (docs/plan-bpm.md §3.1).
+    const bool planBpmAdopted = sidecarLoaded && nextPlan.bpm > 0;
+    m_planBpmActive = planBpmAdopted;
     runAnalysis();
-    if (sidecarLoaded && nextPlan.bpm > 0)
+    if (planBpmAdopted)
         setBpm(nextPlan.bpm);
     else if (m_analysis.detectedBpm > 0)
         setBpm(m_analysis.detectedBpm);
@@ -346,8 +350,14 @@ bool Backend::loadPlan(const QString &path) {
     replacePlan(parsed.plan, QFileInfo(path).absoluteFilePath());
     m_player->setTrackUrl(parsed.plan.youtube);
     rebuildSongMap();
-    if (parsed.plan.bpm > 0)
+    if (parsed.plan.bpm > 0) {
+        const bool wasActive = m_planBpmActive;
+        m_planBpmActive = true;
+        const int previousBpm = m_bpm;
         setBpm(parsed.plan.bpm);
+        if (m_bpm == previousBpm && !wasActive)
+            runAnalysis();
+    }
     return true;
 }
 
@@ -447,7 +457,7 @@ void Backend::toggleSplitStencil() {
             m_stencilTitle = fileName().isEmpty() ? QStringLiteral("Decalque") : fileName();
             ++m_stencilRevision;
             if (m_stencilHighlighter) {
-                m_stencilAnalysis = Phonetics::analyzeDocument(m_stencilText, m_bpm);
+                m_stencilAnalysis = Phonetics::analyzeDocument(m_stencilText, m_bpm, m_planBpmActive);
                 m_stencilHighlighter->setAnalysis(m_stencilAnalysis);
             }
         }
@@ -503,7 +513,7 @@ void Backend::pinCurrentAsStencil(bool createBlankTraceSheet) {
     ++m_stencilRevision;
     m_splitStencil = true;
     if (m_stencilHighlighter) {
-        m_stencilAnalysis = Phonetics::analyzeDocument(m_stencilText, m_bpm);
+        m_stencilAnalysis = Phonetics::analyzeDocument(m_stencilText, m_bpm, m_planBpmActive);
         m_stencilHighlighter->setAnalysis(m_stencilAnalysis);
     }
     emit stencilChanged();
@@ -602,7 +612,7 @@ void Backend::resetZoom() {
 
 void Backend::runAnalysis() {
     const QString text = currentRawText();
-    m_analysis = Phonetics::analyzeDocument(text, m_bpm);
+    m_analysis = Phonetics::analyzeDocument(text, m_bpm, m_planBpmActive);
     if (m_highlighter)
         m_highlighter->setAnalysis(m_analysis);
     rebuildMetricsAndFamilies();

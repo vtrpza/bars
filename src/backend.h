@@ -191,6 +191,9 @@ private:
     bool m_inspectorOpen = false;
 
     int m_bpm = 125;
+    // True once an adopted plan's bpm owns the working BPM; overrides any inline
+    // lyric BPM header for syllable-density computation (docs/plan-bpm.md §3.1).
+    bool m_planBpmActive = false;
     bool m_metronomeRunning = false;
     int m_currentBeat = 0;
     QTimer m_metronomeTimer;

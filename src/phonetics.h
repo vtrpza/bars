@@ -73,7 +73,9 @@ WordToken analyzeWord(const QString &rawWord, int startOffset);
 int countLineSyllables(const QString &lyricSlice, QVector<WordToken> *outTokens = nullptr, int baseOffset = 0,
                        int *outPlosives = nullptr, int *outLiquids = nullptr);
 DensityLevel densityForSyllables(int syllables, int bpm);
-DocumentAnalysis analyzeDocument(const QString &text, int bpm);
+// When bpmOverridesHeader is true, an adopted plan bpm wins over any inline BPM header
+// in the text for syllable-density computation (plan precedence).
+DocumentAnalysis analyzeDocument(const QString &text, int bpm, bool bpmOverridesHeader = false);
 QStringList suggestionsForFamily(const QString &rhymeKey, const QStringList &excludeWords = {});
 
 } // namespace Phonetics
