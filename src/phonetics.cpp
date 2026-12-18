@@ -575,7 +575,7 @@ DensityLevel densityForSyllables(int syllables, int bpm) {
     return DensityLevel::Overflow;
 }
 
-DocumentAnalysis analyzeDocument(const QString &text, int bpm) {
+DocumentAnalysis analyzeDocument(const QString &text, int bpm, bool bpmOverridesHeader) {
     DocumentAnalysis doc;
     const QStringList rawLines = text.split(u'\n');
     doc.lines.resize(rawLines.size());
@@ -594,7 +594,9 @@ DocumentAnalysis analyzeDocument(const QString &text, int bpm) {
     if (const auto km = keyRe.match(text.left(2000)); km.hasMatch())
         doc.detectedKey = km.captured(1).trimmed();
 
-    const int effectiveBpm = doc.detectedBpm > 0 ? doc.detectedBpm : (bpm > 0 ? bpm : 125);
+    const int effectiveBpm = (bpmOverridesHeader && bpm > 0)
+                                 ? bpm
+                                 : (doc.detectedBpm > 0 ? doc.detectedBpm : (bpm > 0 ? bpm : 125));
 
     // Pass 1: classify every line and tokenize lyrics.
     QVector<int> lyricLineIndices;
