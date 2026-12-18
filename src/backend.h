@@ -111,6 +111,7 @@ public:
     Q_INVOKABLE bool saveToPath(const QString &path);
     Q_INVOKABLE void requestSaveAs();
     Q_INVOKABLE void newDocument();
+    Q_INVOKABLE void discardChanges();
     Q_INVOKABLE void clearError();
     Q_INVOKABLE bool loadPlan(const QString &path);
     Q_INVOKABLE void requestLoadPlan();

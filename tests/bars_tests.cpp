@@ -5843,6 +5843,283 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void windowDiscardOnCloseQuitsCleanly() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const bool previousQuitOnLastWindowClosed = QGuiApplication::quitOnLastWindowClosed();
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        auto cleanup = qScopeGuard([&] {
+            QCoreApplication::removeTranslator(&translator);
+            QGuiApplication::setQuitOnLastWindowClosed(previousQuitOnLastWindowClosed);
+        });
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("close-discard.txt"));
+        const QString saved = QStringLiteral("linha salva\nverso dois\n");
+        QVERIFY(write(lyricsPath, saved.toUtf8()));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *editor = item(window->contentItem(), "editor");
+        auto *dialog = item(window->contentItem(), "discardDialog");
+        auto *discard = item(dialog, "discardDiscard");
+        QVERIFY(editor && dialog && discard);
+        auto makeDirty = [&](const QString &addition) {
+            editor->forceActiveFocus();
+            const int end = editor->property("length").toInt();
+            QVERIFY(QMetaObject::invokeMethod(editor, "insert", Q_ARG(int, end),
+                                              Q_ARG(QString, addition)));
+            QTRY_VERIFY(backend.dirty());
+        };
+        auto fileBytes = [&]() {
+            QFile file(lyricsPath);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+
+        makeDirty(QStringLiteral("linha descartada\n"));
+        QVERIFY(editor->property("text").toString() != saved);
+        window->close();
+        QTRY_VERIFY(dialog->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(discard));
+        QTRY_VERIFY(!dialog->isVisible());
+        QTRY_VERIFY(!backend.dirty());
+        QTRY_COMPARE(editor->property("text").toString(), saved);
+        QTRY_VERIFY(!window->isVisible());
+        QCOMPARE(fileBytes(), saved.toUtf8());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowDiscardOnCtrlQQuits() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const bool previousQuitOnLastWindowClosed = QGuiApplication::quitOnLastWindowClosed();
+        QGuiApplication::setQuitOnLastWindowClosed(false);
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        auto cleanup = qScopeGuard([&] {
+            QCoreApplication::removeTranslator(&translator);
+            QGuiApplication::setQuitOnLastWindowClosed(previousQuitOnLastWindowClosed);
+        });
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("ctrlq-discard.txt"));
+        const QString saved = QStringLiteral("linha salva\nverso dois\n");
+        QVERIFY(write(lyricsPath, saved.toUtf8()));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *editor = item(window->contentItem(), "editor");
+        auto *dialog = item(window->contentItem(), "discardDialog");
+        auto *discard = item(dialog, "discardDiscard");
+        QVERIFY(editor && dialog && discard);
+        auto makeDirty = [&](const QString &addition) {
+            editor->forceActiveFocus();
+            const int end = editor->property("length").toInt();
+            QVERIFY(QMetaObject::invokeMethod(editor, "insert", Q_ARG(int, end),
+                                              Q_ARG(QString, addition)));
+            QTRY_VERIFY(backend.dirty());
+        };
+        auto fileBytes = [&]() {
+            QFile file(lyricsPath);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+
+        makeDirty(QStringLiteral("linha descartada\n"));
+        QTest::keyClick(window, Qt::Key_Q, Qt::ControlModifier);
+        QTRY_VERIFY(dialog->isVisible());
+        QObject::disconnect(&engine, &QQmlEngine::quit, nullptr, nullptr);
+        QSignalSpy quitSpy(&engine, &QQmlEngine::quit);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(discard));
+        QTRY_VERIFY(!dialog->isVisible());
+        QTRY_COMPARE(quitSpy.count(), 1);
+        QVERIFY(!backend.dirty());
+        QTRY_COMPARE(editor->property("text").toString(), saved);
+        QCOMPARE(fileBytes(), saved.toUtf8());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowDiscardOnCtrlOReopensPickerWithSavedText() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        auto cleanup = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("ctrlO-discard.txt"));
+        const QString saved = QStringLiteral("linha salva\nverso dois\n");
+        QVERIFY(write(lyricsPath, saved.toUtf8()));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *editor = item(window->contentItem(), "editor");
+        auto *dialog = item(window->contentItem(), "discardDialog");
+        auto *discard = item(dialog, "discardDiscard");
+        QVERIFY(editor && dialog && discard);
+        auto makeDirty = [&](const QString &addition) {
+            editor->forceActiveFocus();
+            const int end = editor->property("length").toInt();
+            QVERIFY(QMetaObject::invokeMethod(editor, "insert", Q_ARG(int, end),
+                                              Q_ARG(QString, addition)));
+            QTRY_VERIFY(backend.dirty());
+        };
+        auto fileBytes = [&]() {
+            QFile file(lyricsPath);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+
+        makeDirty(QStringLiteral("linha descartada\n"));
+        const int opensBefore = picker.openCalls;
+        QTest::keyClick(window, Qt::Key_O, Qt::ControlModifier);
+        QTRY_VERIFY(dialog->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(discard));
+        QTRY_VERIFY(!dialog->isVisible());
+        QCOMPARE(picker.openCalls, opensBefore + 1);
+        QVERIFY(!backend.dirty());
+        QTRY_COMPARE(editor->property("text").toString(), saved);
+        QCOMPARE(fileBytes(), saved.toUtf8());
+
+        const QString otherPath = dir.filePath(QStringLiteral("other-open.txt"));
+        const QString otherContent = QStringLiteral("outra letra\nsegunda linha\n");
+        QVERIFY(write(otherPath, otherContent.toUtf8()));
+        picker.nextOpenPath = otherPath;
+        backend.requestOpen();
+        QTRY_COMPARE(editor->property("text").toString(), otherContent);
+        QCOMPARE(backend.filePath(), QFileInfo(otherPath).absoluteFilePath());
+        QVERIFY(!backend.dirty());
+        QCOMPARE(fileBytes(), saved.toUtf8());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
+    void windowDiscardOnCtrlShiftDPinsSavedText() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        auto cleanup = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString lyricsPath = dir.filePath(QStringLiteral("trace-discard.txt"));
+        const QString savedOriginal = QStringLiteral("Piso bem pesado\nC09 [EbMaj7]\n");
+        QVERIFY(write(lyricsPath, savedOriginal.toUtf8()));
+        QVERIFY(backend.openPath(lyricsPath));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("ytPlayer", backend.player());
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *editor = item(window->contentItem(), "editor");
+        auto *dialog = item(window->contentItem(), "discardDialog");
+        auto *discard = item(dialog, "discardDiscard");
+        QVERIFY(editor && dialog && discard);
+        auto makeDirty = [&](const QString &addition) {
+            editor->forceActiveFocus();
+            const int end = editor->property("length").toInt();
+            QVERIFY(QMetaObject::invokeMethod(editor, "insert", Q_ARG(int, end),
+                                              Q_ARG(QString, addition)));
+            QTRY_VERIFY(backend.dirty());
+        };
+        auto fileBytes = [&]() {
+            QFile file(lyricsPath);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+
+        makeDirty(QStringLiteral("C10 [Am]\nlinha descartada\n"));
+        QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(dialog->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenter(discard));
+        QTRY_VERIFY(!dialog->isVisible());
+        QCOMPARE(backend.stencilText(), savedOriginal);
+        const QString expectedSkeleton = Backend::buildTraceTemplate(savedOriginal);
+        QTRY_COMPARE(editor->property("text").toString(), expectedSkeleton);
+        QVERIFY(backend.filePath().isEmpty());
+        QTRY_COMPARE(window->property("activeOverlay").toString(), QStringLiteral("stencil"));
+        QVERIFY(!backend.dirty());
+        QCOMPARE(fileBytes(), savedOriginal.toUtf8());
+        QVERIFY(!backend.stencilText().contains(QStringLiteral("linha descartada")));
+        QVERIFY(!editor->property("text").toString().contains(QStringLiteral("C10")));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    }
+
     void structurePlanParsesCanonicalExample() {
         const auto result = StructurePlan::parseJson(canonicalPlan());
         QVERIFY2(result.ok, qPrintable(result.error.code + ": " + result.error.message));
@@ -6729,6 +7006,128 @@ private slots:
         QCOMPARE(dirtySpy.count(), 0);
         QCOMPARE(fileSpy.count(), 0);
         QCOMPARE(reloadSpy.count(), 0);
+    }
+
+    void backendDiscardChangesRestoresSavedDocument() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&theme, &picker);
+
+        const QString saved = QStringLiteral("linha salva\nverso dois\n");
+        const QString lyricsPath = dir.filePath(QStringLiteral("discard.txt"));
+        QVERIFY(write(lyricsPath, saved.toUtf8()));
+        const QString planPath = dir.filePath(QStringLiteral("discard.bars.json"));
+        QVERIFY(write(planPath, R"({"schema":"bars.structure-plan/v1","title":"Plano Descarte","bpm":108,
+            "sections":[{"label":"Verso","kind":"verse","bars":2},
+                        {"label":"Refrão","kind":"chorus","bars":2}]})"));
+        QVERIFY(backend.openPath(lyricsPath));
+        QVERIFY(backend.loadPlan(planPath));
+        const QString trackUrl = QStringLiteral("https://youtu.be/dQw4w9WgXcQ");
+        backend.player()->setTrackUrl(trackUrl);
+        QVERIFY(backend.hasPlan());
+        QCOMPARE(backend.planPath(), QFileInfo(planPath).absoluteFilePath());
+        QCOMPARE(backend.planTitle(), QStringLiteral("Plano Descarte"));
+        QCOMPARE(backend.player()->trackUrl(), trackUrl);
+
+        TextDocFixture textFixture;
+        QVERIFY2(textFixture.isValid(), "Could not create a QML TextEdit document");
+        QTextDocument *textDoc = textFixture.document();
+        textDoc->setPlainText(saved);
+        backend.attachDocument(textFixture.quickDocument());
+        QVERIFY(!backend.dirty());
+
+        const QString dirtyText = saved + QStringLiteral("linha nova\n");
+        textDoc->setPlainText(dirtyText);
+        backend.onDocumentEdited();
+        QVERIFY(backend.dirty());
+        backend.updateCursorPosition(dirtyText.size());
+        QVERIFY(backend.cursorLine() != 0 || backend.cursorColumn() != 0);
+
+        int reloadCount = 0;
+        connect(&backend, &Backend::documentReloaded, &backend, [&] {
+            ++reloadCount;
+            textDoc->setPlainText(backend.loadedText());
+            backend.onDocumentEdited();
+        });
+        QSignalSpy dirtySpy(&backend, &Backend::dirtyChanged);
+        QSignalSpy reloadSpy(&backend, &Backend::documentReloaded);
+        QSignalSpy trackSpy(backend.player(), &YtPlayer::trackUrlChanged);
+        QSignalSpy stateSpy(backend.player(), &YtPlayer::playbackStateChanged);
+
+        const QString filePathBefore = backend.filePath();
+        const bool hasPlanBefore = backend.hasPlan();
+        const QString planPathBefore = backend.planPath();
+        const QString planTitleBefore = backend.planTitle();
+        const QString trackBefore = backend.player()->trackUrl();
+        const QString playbackBefore = backend.player()->playbackState();
+        const int positionBefore = backend.player()->positionMs();
+        const int durationBefore = backend.player()->durationMs();
+        const int volumeBefore = backend.player()->volume();
+        const bool loopBefore = backend.player()->loopEnabled();
+
+        QVERIFY(QMetaObject::invokeMethod(&backend, "discardChanges"));
+        QVERIFY(!backend.dirty());
+        QCOMPARE(dirtySpy.count(), 1);
+        QCOMPARE(reloadSpy.count(), 1);
+        QCOMPARE(reloadCount, 1);
+        QCOMPARE(backend.loadedText(), saved);
+        QCOMPARE(textDoc->toPlainText(), saved);
+        QCOMPARE(backend.cursorLine(), 0);
+        QCOMPARE(backend.cursorColumn(), 0);
+        QCOMPARE(backend.filePath(), filePathBefore);
+        QCOMPARE(backend.hasPlan(), hasPlanBefore);
+        QCOMPARE(backend.planPath(), planPathBefore);
+        QCOMPARE(backend.planTitle(), planTitleBefore);
+        QCOMPARE(backend.player()->trackUrl(), trackBefore);
+        QCOMPARE(backend.player()->playbackState(), playbackBefore);
+        QCOMPARE(backend.player()->positionMs(), positionBefore);
+        QCOMPARE(backend.player()->durationMs(), durationBefore);
+        QCOMPARE(backend.player()->volume(), volumeBefore);
+        QCOMPARE(backend.player()->loopEnabled(), loopBefore);
+        QCOMPARE(trackSpy.count(), 0);
+        QCOMPARE(stateSpy.count(), 0);
+        {
+            QFile onDisk(lyricsPath);
+            QVERIFY(onDisk.open(QIODevice::ReadOnly));
+            QCOMPARE(onDisk.readAll(), saved.toUtf8());
+        }
+
+        // Clean discard reloads without reporting a dirty transition.
+        const int dirtyCountAfterDiscard = dirtySpy.count();
+        QVERIFY(QMetaObject::invokeMethod(&backend, "discardChanges"));
+        QVERIFY(!backend.dirty());
+        QCOMPARE(dirtySpy.count(), dirtyCountAfterDiscard);
+        QCOMPARE(reloadSpy.count(), 2);
+        QCOMPARE(reloadCount, 2);
+        QCOMPARE(backend.loadedText(), saved);
+        QCOMPARE(textDoc->toPlainText(), saved);
+        QCOMPARE(backend.cursorLine(), 0);
+        QCOMPARE(backend.cursorColumn(), 0);
+        QCOMPARE(backend.filePath(), filePathBefore);
+        QCOMPARE(backend.hasPlan(), hasPlanBefore);
+        QCOMPARE(backend.planPath(), planPathBefore);
+        QCOMPARE(backend.planTitle(), planTitleBefore);
+        QCOMPARE(backend.player()->trackUrl(), trackBefore);
+        QCOMPARE(backend.player()->playbackState(), playbackBefore);
+        QCOMPARE(backend.player()->positionMs(), positionBefore);
+        QCOMPARE(backend.player()->durationMs(), durationBefore);
+        QCOMPARE(backend.player()->volume(), volumeBefore);
+        QCOMPARE(backend.player()->loopEnabled(), loopBefore);
+        QCOMPARE(trackSpy.count(), 0);
+        QCOMPARE(stateSpy.count(), 0);
+
+        // Untitled discard clears the draft back to an empty document.
+        backend.newDocument();
+        textDoc->setPlainText(QStringLiteral("rascunho"));
+        backend.onDocumentEdited();
+        QVERIFY(backend.dirty());
+        QVERIFY(QMetaObject::invokeMethod(&backend, "discardChanges"));
+        QVERIFY(!backend.dirty());
+        QVERIFY(textDoc->toPlainText().isEmpty());
+        QVERIFY(backend.loadedText().isEmpty());
+        QVERIFY(backend.filePath().isEmpty());
     }
 
     void backendOpenSidecarWithBpmSetsEditorBpm() {

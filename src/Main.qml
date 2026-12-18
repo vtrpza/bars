@@ -345,6 +345,9 @@ ApplicationWindow {
             dialogFadeTimer.restart()
         }
         win.dialogOpen = false
+        backend.discardChanges()
+        if (act === "quit")
+            win.close()
         win.runPendingAction(act)
         win.returnFocusToEditor()
     }
