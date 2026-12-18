@@ -76,12 +76,12 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 implicitHeight: 26
-                placeholderText: qsTr("Paste a YouTube link")
-                placeholderTextColor: Qt.alpha(root.mutedColor, 0.85)
+                placeholderText: ""
                 color: theme.foreground
                 selectionColor: theme.accent
                 selectedTextColor: theme.accentForeground
                 font.pixelSize: 12
+                verticalAlignment: TextInput.AlignVCenter
                 leftPadding: 8
                 rightPadding: 6
                 topPadding: 0
@@ -95,6 +95,21 @@ Rectangle {
                     color: root.elevatedColor
                     border.width: 1
                     border.color: trackUrlField.activeFocus ? theme.accent : root.borderColor
+
+                    Label {
+                        objectName: "trackUrlPlaceholder"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        visible: trackUrlField.text === ""
+                        text: qsTr("Paste a YouTube link")
+                        color: root.mutedColor
+                        elide: Text.ElideRight
+                        verticalAlignment: Text.AlignVCenter
+                        enabled: false
+                    }
                 }
 
                 Component.onCompleted: trackUrlField.text = ytPlayer.trackUrl
@@ -121,6 +136,7 @@ Rectangle {
                 font.pixelSize: 13
                 Material.roundedScale: root.cornerRadius
                 focusPolicy: Qt.NoFocus
+                Layout.alignment: Qt.AlignVCenter
                 onClicked: {
                     const hadTrack = ytPlayer.trackUrl !== ""
                     trackUrlField.text = ""
@@ -179,6 +195,7 @@ Rectangle {
                 objectName: "loopButton"
                 text: qsTr("Loop")
                 checkable: true
+                checked: false
                 implicitHeight: 26
                 implicitWidth: Math.max(46, loopLabel.implicitWidth + 18)
                 padding: 0
@@ -201,7 +218,7 @@ Rectangle {
                     color: loopButton.checked
                            ? Qt.alpha(theme.accent, 0.22)
                            : (loopButton.hovered
-                              ? Qt.alpha(theme.accent, 0.10)
+                              ? Qt.alpha(theme.accent, 0.14)
                               : root.elevatedColor)
                     border.width: 1
                     border.color: loopButton.checked ? theme.accent : root.borderColor
@@ -211,54 +228,67 @@ Rectangle {
                 onClicked: ytPlayer.setLoopEnabled(loopButton.checked)
             }
 
-            Slider {
-                id: volumeSlider
-                objectName: "volumeSlider"
-                width: 80
-                implicitWidth: 80
-                implicitHeight: 24
-                from: 0
-                to: 100
-                stepSize: 1
-                padding: 0
-                hoverEnabled: true
-                Accessible.name: qsTr("Volume")
-                ToolTip.text: qsTr("Volume")
-                ToolTip.visible: volumeSlider.hovered
+            RowLayout {
+                spacing: 4
+                Layout.alignment: Qt.AlignVCenter
 
-                onMoved: ytPlayer.setVolumePercent(Math.round(volumeSlider.value))
-                Component.onCompleted: volumeSlider.value = ytPlayer.volume
-
-                background: Rectangle {
-                    x: volumeSlider.leftPadding
-                    y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
-                    implicitWidth: 100
-                    implicitHeight: 4
-                    width: volumeSlider.availableWidth
-                    height: implicitHeight
-                    radius: 2
-                    color: Qt.alpha(theme.foreground, 0.16)
-
-                    Rectangle {
-                        width: volumeSlider.visualPosition * parent.width
-                        height: parent.height
-                        radius: 2
-                        color: theme.accent
-                    }
+                Label {
+                    objectName: "volumeLabel"
+                    text: qsTr("Volume")
+                    font.pixelSize: 10
+                    color: root.mutedColor
+                    verticalAlignment: Text.AlignVCenter
+                    Layout.alignment: Qt.AlignVCenter
                 }
 
-                handle: Rectangle {
-                    x: volumeSlider.leftPadding
-                       + volumeSlider.visualPosition * (volumeSlider.availableWidth - width)
-                    y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
-                    implicitWidth: 12
-                    implicitHeight: 12
-                    width: 12
-                    height: 12
-                    radius: 6
-                    color: theme.accent
-                    border.width: 1
-                    border.color: root.surfaceColor
+                Slider {
+                    id: volumeSlider
+                    objectName: "volumeSlider"
+                    implicitWidth: 80
+                    implicitHeight: 24
+                    from: 0
+                    to: 100
+                    stepSize: 1
+                    padding: 0
+                    hoverEnabled: true
+                    Accessible.name: qsTr("Volume")
+                    ToolTip.text: qsTr("Volume")
+                    ToolTip.visible: volumeSlider.hovered
+
+                    onMoved: ytPlayer.setVolumePercent(Math.round(volumeSlider.value))
+                    Component.onCompleted: volumeSlider.value = ytPlayer.volume
+
+                    background: Rectangle {
+                        x: volumeSlider.leftPadding
+                        y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
+                        implicitWidth: 100
+                        implicitHeight: 4
+                        width: volumeSlider.availableWidth
+                        height: implicitHeight
+                        radius: 2
+                        color: Qt.alpha(theme.foreground, 0.16)
+
+                        Rectangle {
+                            width: volumeSlider.visualPosition * parent.width
+                            height: parent.height
+                            radius: 2
+                            color: theme.accent
+                        }
+                    }
+
+                    handle: Rectangle {
+                        x: volumeSlider.leftPadding
+                           + volumeSlider.visualPosition * (volumeSlider.availableWidth - width)
+                        y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
+                        implicitWidth: 12
+                        implicitHeight: 12
+                        width: 12
+                        height: 12
+                        radius: 6
+                        color: theme.accent
+                        border.width: 1
+                        border.color: root.surfaceColor
+                    }
                 }
             }
         }
