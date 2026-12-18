@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bars — três direções minimalistas</title>
+<style>
+/* ============================================================
+   Tokens
+   ============================================================ */
+:root{
+  --ui:"Adwaita Sans","Inter","Cantarell","Noto Sans","Liberation Sans",system-ui,-apple-system,sans-serif;
+  --mono:"JetBrainsMono Nerd Font","JetBrains Mono","Adwaita Mono","Liberation Mono",ui-monospace,monospace;
+  --serif:"Noto Serif","Iowan Old Style","Charter",Georgia,"Liberation Serif",serif;
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --page:#060607; --page-2:#0c0c0e; --line-page:#1e1e22; --kbd-bg:#121215;
+  --bg:#0b0b0c; --bg-deep:#070708; --surface:#111113; --surface-2:#18181b;
+  --line:#25252a; --line-soft:#1a1a1e;
+  --fg:#f3f2ee; --fg-soft:#c6c4bf; --muted:#8b8984; --faint:#56555a;
+  --accent:#e8a15c;
+  --rh-wash:rgba(243,242,238,.055); --rh-hot:rgba(243,242,238,.115);
+  --rh-line:rgba(243,242,238,.28); --rh-strong:rgba(243,242,238,.58);
+  --win-shadow:0 40px 120px -34px rgba(0,0,0,.9),0 0 0 1px #1f1f23;
+  --pop-shadow:0 24px 60px -18px rgba(0,0,0,.8);
+  --side-shadow:-40px 0 70px -40px rgba(0,0,0,.6);
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --page:#e7e3d9; --page-2:#f1eee6; --line-page:#d2cdc0; --kbd-bg:#f6f3ec;
+  --bg:#f5f3ed; --bg-deep:#edeae1; --surface:#fcfbf7; --surface-2:#efebe2;
+  --line:#d7d2c5; --line-soft:#e3dfd4;
+  --fg:#1b1a17; --fg-soft:#383630; --muted:#7b766b; --faint:#b1ab9f;
+  --accent:#b0521f;
+  --rh-wash:rgba(27,26,23,.05); --rh-hot:rgba(27,26,23,.10);
+  --rh-line:rgba(27,26,23,.32); --rh-strong:rgba(27,26,23,.62);
+  --win-shadow:0 36px 90px -34px rgba(70,52,26,.40),0 0 0 1px #cfc9bb;
+  --pop-shadow:0 20px 50px -18px rgba(70,52,26,.26);
+  --side-shadow:-40px 0 70px -40px rgba(70,52,26,.22);
+}
+
+/* ============================================================
+   Page chrome
+   ============================================================ */
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--fg);font-family:var(--ui);-webkit-font-smoothing:antialiased;font-size:14px;line-height:1.5}
+.page{max-width:1520px;margin:0 auto;padding:36px 40px 56px}
+.mast-kicker{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.mast-row{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-top:12px}
+h1{font-family:var(--serif);font-weight:500;font-size:clamp(34px,4.1vw,54px);line-height:1.02;letter-spacing:-.015em;margin:0;color:var(--fg)}
+.theme-switch{display:flex;border:1px solid var(--line-page);border-radius:999px;padding:3px;background:var(--page-2);flex:0 0 auto}
+.theme-switch button{appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;padding:5px 13px;border-radius:999px;cursor:pointer}
+.theme-switch button.on{background:var(--fg);color:var(--bg)}
+.mast-lede{max-width:760px;margin:16px 0 0;color:var(--muted);font-size:13.5px;line-height:1.65}
+.tabs{display:flex;gap:4px;margin-top:28px;border-bottom:1px solid var(--line-page)}
+.tab{appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:13.5px;padding:10px 14px 12px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;display:inline-flex;gap:10px;align-items:baseline}
+.tab .tab-n{font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--faint)}
+.tab em{font-style:normal;font-family:var(--mono);font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.tab:hover{color:var(--fg-soft)}
+.tab.on{color:var(--fg);border-bottom-color:var(--accent)}
+.tab.on .tab-n{color:var(--accent)}
+
+main{margin-top:34px}
+.dir{display:none}
+.dir.on{display:block}
+.dir-head{display:flex;align-items:baseline;gap:20px;flex-wrap:wrap;margin-bottom:18px}
+.dir-head h2{font-family:var(--serif);font-weight:500;font-size:32px;line-height:1;margin:0;letter-spacing:-.01em}
+.dir-head .concept{margin:0;color:var(--muted);font-size:14.5px}
+
+.bullets{list-style:none;margin:30px 0 0;padding:18px 0 0;border-top:1px solid var(--line-page);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:28px}
+.bl{display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+.bullets p{margin:0;font-size:13px;line-height:1.65;color:var(--fg-soft)}
+
+.thumbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:22px;margin-top:30px}
+.thumb{margin:0}
+.thumb figcaption{display:flex;align-items:center;gap:9px;font-size:11.5px;color:var(--muted);margin-bottom:9px}
+.tn{font-family:var(--mono);font-size:9px;color:var(--fg-soft);border:1px solid var(--line-page);border-radius:999px;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
+.thumb figcaption kbd{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--muted);border:1px solid var(--line-page);border-radius:4px;padding:1px 6px;background:var(--kbd-bg);white-space:nowrap}
+.tcanvas{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:10px;box-shadow:var(--win-shadow);background:var(--bg)}
+
+.page-foot{margin-top:52px;padding-top:22px;border-top:1px solid var(--line-page);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:40px;align-items:start}
+.legend{display:grid;gap:9px;font-size:12px;color:var(--fg-soft)}
+.legend div{display:flex;align-items:center;gap:10px}
+.legend .lsw{display:inline-block;width:22px;flex:0 0 auto}
+.lsw-rh1{height:1px;background:var(--fg-soft);box-shadow:0 0 0 4px var(--rh-wash)}
+.lsw-rh2{height:1px;background-image:linear-gradient(to right,var(--fg-soft) 50%,transparent 50%);background-size:5px 1px;background-repeat:repeat-x}
+.lsw-ac{height:2px;background:var(--accent)}
+.lsw-ov{height:8px;border-left:2px solid var(--fg);border-right:2px solid var(--muted)}
+.palnote{margin:0;font-size:12px;line-height:1.7;color:var(--muted)}
+.palnote code{font-family:var(--mono);font-size:10.5px;color:var(--fg-soft);background:var(--kbd-bg);border:1px solid var(--line-page);border-radius:4px;padding:1px 5px}
+
+/* ============================================================
+   Mockup window — shared
+   ============================================================ */
+.stage{position:relative;width:100%;max-width:1440px;aspect-ratio:16/10;--k:1}
+.stage>.window{position:absolute;top:0;left:0;transform-origin:0 0;transform:scale(var(--k,1))}
+.window{width:1440px;height:900px;background:var(--bg);color:var(--fg);border-radius:12px;overflow:hidden;box-shadow:var(--win-shadow);font-family:var(--ui);font-size:13px;line-height:1.45;text-align:left}
+.tcanvas .window{position:absolute;top:0;left:0;border-radius:0;box-shadow:none;transform-origin:0 0;transform:scale(var(--tk,1)) translate(calc(var(--cx,0) * -1px),calc(var(--cy,0) * -1px))}
+
+.sp{flex:1 1 auto}
+.lab{font-family:var(--ui);font-size:9.5px;font-weight:600;letter-spacing:.17em;text-transform:uppercase;color:var(--muted);line-height:1.2}
+.tnum{font-family:var(--mono);font-size:11px;color:var(--fg-soft);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tnum.dim{color:var(--muted)}
+.ibtn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;flex:0 0 auto}
+.ibtn.accent{color:var(--accent)}
+.iico{display:inline-flex;align-items:center;color:var(--fg-soft);flex:0 0 auto}
+.vsep{display:inline-block;width:1px;height:16px;background:var(--line);flex:0 0 auto}
+.seek{position:relative;display:inline-block;height:2px;background:var(--line);border-radius:1px;flex:0 0 auto}
+.seek i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:1px}
+.seek b{position:absolute;top:-2.5px;width:7px;height:7px;margin-left:-3.5px;border-radius:50%;background:var(--bg);border:1.5px solid var(--fg-soft)}
+.vseg{display:inline-block;position:relative;width:50px;height:2px;background:var(--line);border-radius:1px}
+.vseg i{position:absolute;left:0;top:0;bottom:0;background:var(--fg-soft);border-radius:1px}
+.p-vol,.e-vol{display:inline-flex;align-items:center;gap:7px;color:var(--muted)}
+
+/* lyric rows */
+.row{display:grid;grid-template-columns:var(--gut-w,44px) 1fr;column-gap:var(--gut-gap,20px);align-items:baseline;min-height:var(--lh,32px)}
+.gut{font-family:var(--mono);font-size:10.5px;line-height:var(--lh,32px);text-align:right;color:var(--faint);font-variant-numeric:tabular-nums}
+.lyr{font-size:var(--fs,18px);line-height:var(--lh,32px);color:var(--fg);letter-spacing:.002em;white-space:nowrap}
+.gut.over{color:var(--fg);font-weight:600}
+.mk-row{margin-top:var(--mk-gap,24px)}
+.mk-row:first-child{margin-top:0}
+.mk-row .lyr{display:flex;align-items:center;gap:14px}
+.mk{font-size:10px;font-weight:600;letter-spacing:.19em;text-transform:uppercase;color:var(--muted);white-space:nowrap;line-height:1}
+.mkrule{flex:1 1 auto;height:1px;background:var(--line-soft);display:block}
+.mk-act .mk{color:var(--accent)}
+.row-act .gut{color:var(--accent);font-weight:600}
+.caret{display:inline-block;width:2px;height:1.06em;background:var(--accent);vertical-align:-.16em;margin-left:2px;border-radius:1px}
+.rh{background:var(--rh-wash);border-radius:3px;padding:1px 2px;margin:0 -2px;box-shadow:inset 0 -1px 0 var(--rh-line)}
+.rh.f2{background:transparent;background-image:linear-gradient(to right,var(--rh-line) 50%,transparent 50%);background-size:5px 1px;background-repeat:repeat-x;background-position:0 calc(100% - 1px);padding:0;margin:0;box-shadow:none;border-radius:0}
+.rh.hot{background:var(--rh-hot);box-shadow:inset 0 -2px 0 var(--rh-strong)}
+
+/* inspector pieces */
+.insp-head{display:flex;align-items:center;margin-bottom:22px}
+.insp-x{font-size:15px;line-height:1;color:var(--faint)}
+.ib{margin-bottom:22px}
+.istat{display:flex;align-items:baseline;margin-top:10px}
+.inum{font-family:var(--mono);font-size:26px;font-weight:500;color:var(--fg);letter-spacing:-.03em;line-height:1}
+.iunit{font-size:11px;color:var(--muted);margin-left:6px}
+.itag{font-size:10.5px;color:var(--fg-soft);border:1px solid var(--line);border-radius:999px;padding:3px 9px;margin-left:auto;align-self:center}
+.iscale{position:relative;height:12px;margin-top:12px}
+.iscale::before{content:"";position:absolute;left:0;right:0;top:5px;height:1px;background:var(--line)}
+.iscale i{position:absolute;top:1px;width:2px;height:10px;background:var(--fg-soft);border-radius:1px}
+.iscale-cap{display:flex;justify-content:space-between;font-size:9.5px;color:var(--faint);letter-spacing:.05em;margin-top:1px}
+.ifam{display:grid;grid-template-columns:16px auto 1fr;column-gap:9px;align-items:start;margin-top:9px}
+.ifk{font-family:var(--mono);font-size:10.5px;color:var(--fg-soft);white-space:nowrap;line-height:1.7}
+.ifw{font-size:11.5px;color:var(--muted);line-height:1.7}
+.sw{display:inline-block;width:14px;height:1px;margin-top:7px}
+.sw1{background:var(--rh-strong)}
+.sw2{background-image:linear-gradient(to right,var(--rh-strong) 50%,transparent 50%);background-size:4px 1px;background-repeat:repeat-x}
+.ichips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.ichips span{font-size:11.5px;color:var(--fg-soft);border:1px solid var(--line);border-radius:6px;padding:4px 9px;background:var(--bg)}
+.insp-foot{padding-top:12px;border-top:1px solid var(--line-soft);font-size:10.5px;color:var(--faint)}
+
+/* ============================================================
+   01 · Papel
+   ============================================================ */
+.p-top{height:42px;display:flex;align-items:center;gap:10px;padding:0 18px 0 26px}
+.p-name{font-size:12.5px;letter-spacing:.01em;color:var(--fg-soft)}
+.p-dot{display:inline-block;width:4px;height:4px;border-radius:50%;background:var(--faint)}
+.p-q{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;color:var(--muted);font-size:11px}
+.p-rail{display:flex;gap:2px;height:3px;padding:0 18px 0 26px}
+.p-rail .seg{position:relative;display:block;background:var(--line-soft);overflow:hidden}
+.p-rail .seg i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);opacity:.85}
+.p-rail .seg.act{background:var(--line)}
+.p-rail .seg.act i{opacity:1}
+.p-body{position:absolute;left:0;right:0;top:45px;bottom:0;display:flex;justify-content:center}
+.p-col{width:640px;padding-top:98px;--gut-w:40px;--gut-gap:22px;--fs:18px;--lh:32px;--mk-gap:24px}
+.p-col .row-act .gut{position:relative}
+.p-col .row-act .gut::before{content:"";position:absolute;left:-18px;top:calc(var(--lh)/2 - 7px);width:2px;height:14px;background:var(--accent);border-radius:1px}
+.p-pill{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;height:40px;padding:0 15px 0 13px;background:var(--surface);border:1px solid var(--line);border-radius:20px;box-shadow:var(--pop-shadow);z-index:3}
+.p-pill.x{flex-direction:column;align-items:stretch;gap:9px;width:500px;height:auto;padding:12px 18px 10px;border-radius:12px}
+.px-url{font-family:var(--mono);font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-bottom:8px;border-bottom:1px solid var(--line-soft)}
+.px-row{display:flex;align-items:center;gap:12px}
+.p-map{position:absolute;top:60px;left:calc(50% - 270px);width:540px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--pop-shadow);padding:14px 18px 9px;z-index:5}
+.pm-head{display:flex;align-items:baseline;gap:10px;margin-bottom:5px}
+.pm-title{font-size:12px;color:var(--fg-soft)}
+.pm-total{font-family:var(--mono);font-size:10px;color:var(--muted)}
+.pm-row{position:relative;display:grid;grid-template-columns:118px 1fr 44px;align-items:center;column-gap:14px;height:32px;padding:0 8px 0 12px;margin:0 -8px 0 -12px}
+.pm-lab{font-size:13px;color:var(--fg-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pm-lab em{font-style:normal;font-size:10px;color:var(--faint);margin-left:5px}
+.pm-prog{position:relative;display:block;height:2px;background:var(--line);border-radius:1px}
+.pm-prog i{position:absolute;left:0;top:0;bottom:0;background:var(--fg-soft);border-radius:1px}
+.pm-prog.zero{background:transparent;background-image:repeating-linear-gradient(to right,var(--line) 0 3px,transparent 3px 7px)}
+.pm-cnt{font-family:var(--mono);font-size:10.5px;color:var(--muted);text-align:right}
+.pm-row.act::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:2px;background:var(--accent);border-radius:1px}
+.pm-row.act .pm-lab{color:var(--accent);font-weight:500}
+.pm-row.act .pm-prog i{background:var(--accent)}
+.pm-row.zero .pm-lab{color:var(--muted)}
+.pm-foot{margin-top:6px;padding-top:7px;border-top:1px solid var(--line-soft);font-size:10.5px;line-height:1.4;color:var(--faint)}
+.p-insp{position:absolute;top:0;right:0;bottom:0;width:340px;display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line);box-shadow:var(--side-shadow);padding:24px 24px 18px;z-index:4}
+.p-insp .insp-foot{margin-top:auto}
+
+/* ============================================================
+   02 · Estúdio
+   ============================================================ */
+.e-rail{position:absolute;left:0;top:0;bottom:0;width:88px;background:var(--bg-deep);border-right:1px solid var(--line-soft);padding:26px 16px 20px;z-index:2}
+.er-head{font-family:var(--mono);font-size:8.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);margin-bottom:24px;padding-left:1px}
+.er-sec{position:relative;margin-bottom:22px;padding:4px 0}
+.er-lab{font-size:9px;font-weight:600;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);white-space:nowrap;margin-bottom:9px;line-height:1}
+.er-ticks{display:flex;gap:3px;height:12px}
+.er-ticks i{display:block;width:4px;border-radius:1px;background:var(--line)}
+.er-ticks i.f{background:var(--fg-soft)}
+.er-sec.act::before{content:"";position:absolute;left:-16px;top:0;bottom:0;width:2px;background:var(--accent)}
+.er-sec.act .er-lab{color:var(--accent)}
+.er-sec.act .er-ticks i.f{background:var(--accent)}
+.er-sec.z .er-lab{color:var(--faint)}
+.er-zero{display:block;height:12px;background-image:linear-gradient(to right,var(--line) 0 24px,transparent 24px);background-size:24px 1px;background-repeat:no-repeat;background-position:0 50%}
+.e-rail.is-focus .er-sec.act{margin:0 -6px 17px;padding:5px 6px 4px;background:var(--surface);border-radius:5px;box-shadow:0 0 0 1px var(--accent)}
+.e-rail.is-focus .er-sec.act::before{display:none}
+.er-keys{display:flex;gap:4px;margin-top:4px}
+.er-keys kbd,.er-empty kbd{font-family:var(--mono);font-size:9px;color:var(--fg-soft);border:1px solid var(--line);border-radius:4px;padding:2px 5px;background:var(--bg)}
+.er-empty{display:flex;flex-direction:column;align-items:flex-start;gap:9px;margin-top:2px}
+.er-empty span{font-size:9.5px;color:var(--muted);letter-spacing:.03em}
+.e-main{position:absolute;left:88px;right:0;top:0;bottom:0;display:flex;flex-direction:column}
+.e-top{flex:0 0 auto;height:52px;display:flex;align-items:center;border-bottom:1px solid var(--line-soft)}
+.e-in{width:660px;margin:0 auto;display:flex;align-items:center;gap:12px}
+.e-name{font-size:12.5px;color:var(--fg-soft)}
+.e-meta{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+.e-dot{display:inline-block;width:3px;height:3px;border-radius:50%;background:var(--faint);margin:0 -2px}
+.e-body{flex:1 1 auto;min-height:0;display:flex;justify-content:center}
+.e-col{width:660px;padding-top:76px;--gut-w:42px;--gut-gap:22px;--fs:18px;--lh:32px;--mk-gap:24px}
+.e-col .row-act .gut{position:relative}
+.e-col .row-act .gut::before{content:"";position:absolute;left:-18px;top:calc(var(--lh)/2 - 7px);width:2px;height:14px;background:var(--accent);border-radius:1px}
+.e-tr{flex:0 0 auto;height:54px;display:flex;align-items:center;border-top:1px solid var(--line-soft)}
+.e-tr .e-in{gap:12px}
+.e-url{font-family:var(--mono);font-size:10px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:172px}
+.e-fly{position:absolute;right:26px;bottom:74px;width:320px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--pop-shadow);padding:15px 18px 11px;z-index:5}
+.e-fly .insp-head{margin-bottom:8px}
+.e-fly .insp-foot{margin-top:14px;padding-top:10px}
+.e-fly .sw,.n-insp .sw{margin-top:8px}
+
+/* ============================================================
+   03 · Nada
+   ============================================================ */
+.n-body{position:absolute;left:0;right:0;top:0;bottom:32px;padding:66px 84px 0 68px;overflow:hidden}
+.n-col{--gut-w:26px;--gut-gap:18px;--fs:19px;--lh:34px;--mk-gap:28px}
+.n-col .mk{font-size:10.5px;letter-spacing:.2em}
+.n-status{position:absolute;left:0;right:0;bottom:0;height:32px;display:flex;align-items:center;gap:10px;padding:0 20px;border-top:1px solid var(--line-soft);background:var(--bg);z-index:6}
+.n-seek{position:absolute;left:0;top:-1px;display:block;width:100%;height:2px}
+.n-seek b{display:block;height:2px;background:var(--accent)}
+.n-grp{display:flex;align-items:center;gap:9px}
+.n-d{display:inline-block;width:2px;height:2px;border-radius:50%;background:var(--faint)}
+.n-file,.n-cnt,.n-meta{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+.n-sec{font-size:11.5px;color:var(--fg-soft)}
+.n-time{font-family:var(--mono);font-size:10.5px;color:var(--fg-soft);font-variant-numeric:tabular-nums}
+.n-time em{font-style:normal;color:var(--muted)}
+.n-map{position:absolute;left:0;right:0;top:0;height:64px;display:flex;align-items:center;gap:26px;padding:0 40px;background:var(--surface);border-bottom:1px solid var(--line);box-shadow:0 20px 40px -26px rgba(0,0,0,.55);z-index:5}
+.nm-secs{flex:1 1 auto;display:flex;align-items:stretch;min-width:0}
+.nm-sec{flex:1 1 0;min-width:0;height:34px;display:flex;flex-direction:column;justify-content:center;gap:8px;padding:0 16px;border-left:1px solid var(--line-soft)}
+.nm-sec:first-child{border-left:0;padding-left:0}
+.nm-top{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.nm-lab{font-size:12px;color:var(--fg-soft)}
+.nm-cnt{font-family:var(--mono);font-size:9.5px;color:var(--muted)}
+.nm-track{position:relative;display:block;height:2px;background:var(--line);border-radius:1px}
+.nm-track i{position:absolute;left:0;top:0;bottom:0;background:var(--fg-soft);border-radius:1px}
+.nm-sec.act .nm-lab{color:var(--accent);font-weight:500}
+.nm-sec.act .nm-track i{background:var(--accent)}
+.nm-sec.zero .nm-lab{color:var(--muted)}
+.nm-sec.zero .nm-cnt{color:var(--faint)}
+.nm-track.zero{background:transparent;background-image:repeating-linear-gradient(to right,var(--line) 0 3px,transparent 3px 7px)}
+.n-map-hint{font-size:10.5px;color:var(--faint);white-space:nowrap}
+.n-insp{position:absolute;right:28px;top:76px;width:300px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:var(--pop-shadow);padding:15px 18px 11px;z-index:5}
+.n-insp .insp-head{margin-bottom:8px}
+.n-insp .insp-foot{margin-top:14px;padding-top:10px}
+.n-hints{position:absolute;left:50%;bottom:48px;transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:8px 16px;background:var(--surface);border:1px solid var(--line);border-radius:999px;box-shadow:var(--pop-shadow);font-size:11px;color:var(--muted);white-space:nowrap;z-index:5}
+.n-hints span{display:inline-flex;align-items:center;gap:6px}
+.n-hints kbd{font-family:var(--mono);font-size:9.5px;color:var(--fg-soft);border:1px solid var(--line);border-radius:4px;padding:2px 5px;background:var(--bg)}
+.n-tx{position:absolute;left:0;right:0;bottom:32px;height:46px;display:flex;align-items:center;gap:14px;padding:0 20px;background:var(--surface);border-top:1px solid var(--line);z-index:5}
+.n-url{width:318px;font-family:var(--mono);font-size:10.5px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:6px 10px 6px 11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--bg)}
+.n-esc{font-size:10.5px;color:var(--faint)}
+
+@media (max-width:1120px){
+  .page{padding:26px 22px 44px}
+  .bullets{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .page-foot{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="mast">
+    <div class="mast-kicker">Bars · reformulação de interface · etapa 1</div>
+    <div class="mast-row">
+      <h1>Três direções minimalistas</h1>
+      <div class="theme-switch" role="group" aria-label="Tema">
+        <button type="button" data-theme-btn="dark" class="on">Escuro</button>
+        <button type="button" data-theme-btn="light">Claro</button>
+      </div>
+    </div>
+    <p class="mast-lede">A mesma letra, o mesmo mapa, o mesmo transporte — três estruturas diferentes para a tela de escrita. Troque de aba, alterne escuro/claro e veja as miniaturas de estado abaixo de cada direção: são os gestos que cada proposta esconde atrás de atalho.</p>
+    <nav class="tabs" role="tablist" aria-label="Direções">
+      <button type="button" class="tab on" role="tab" data-tab="papel"><span class="tab-n">01</span>Papel <em>quiet paper</em></button>
+      <button type="button" class="tab" role="tab" data-tab="estudio"><span class="tab-n">02</span>Estúdio <em>studio rail</em></button>
+      <button type="button" class="tab" role="tab" data-tab="nada"><span class="tab-n">03</span>Nada <em>zero chrome</em></button>
+    </nav>
+  </header>
+
+  <main>
+
+    <!-- ================= 01 · PAPEL ================= -->
+    <section class="dir on" data-dir="papel">
+      <div class="dir-head">
+        <h2>Papel</h2>
+        <p class="concept">A letra é a interface. O resto é convocado.</p>
+      </div>
+      <div class="stage"><div class="window" data-win="papel" data-state="rest"></div></div>
+      <ul class="bullets">
+        <li><span class="bl">Sempre visível</span><p>O título no topo, a coluna de letra (640 px) com as sílabas na goteira e um fio de 3 px com o progresso da música.</p></li>
+        <li><span class="bl">Atrás de atalho</span><p>Mapa (Ctrl+M), inspetor (Ctrl+R), link / volume / loop do transporte (Ctrl+L), atalhos (F1). Nada além da letra é permanente.</p></li>
+        <li><span class="bl">Acerto</span><p>Silêncio máximo. O acento só marca “aqui e agora” — linha ativa, seção ativa, posição do play — e o resto é tinta neutra.</p></li>
+        <li><span class="bl">Compromisso</span><p>Ver a forma da música custa um gesto; letras longas pedem o mapa com frequência. A linha de 3 px é o único lembrete de estrutura.</p></li>
+      </ul>
+      <div class="thumbs">
+        <figure class="thumb">
+          <figcaption><span class="tn">1</span>Mapa convocado<kbd>Ctrl+M</kbd></figcaption>
+          <div class="tcanvas" data-crop="400,0"><div class="window" data-win="papel" data-state="map"></div></div>
+        </figure>
+        <figure class="thumb">
+          <figcaption><span class="tn">2</span>Inspetor convocado<kbd>Ctrl+R</kbd></figcaption>
+          <div class="tcanvas" data-crop="800,0"><div class="window" data-win="papel" data-state="inspector"></div></div>
+        </figure>
+        <figure class="thumb">
+          <figcaption><span class="tn">3</span>Transporte aberto<kbd>Ctrl+L</kbd></figcaption>
+          <div class="tcanvas" data-crop="400,540"><div class="window" data-win="papel" data-state="transport"></div></div>
+        </figure>
+      </div>
+    </section>
+
+    <!-- ================= 02 · ESTÚDIO ================= -->
+    <section class="dir" data-dir="estudio">
+      <div class="dir-head">
+        <h2>Estúdio</h2>
+        <p class="concept">Um trilho de estrutura sempre à vista; o texto respira no centro.</p>
+      </div>
+      <div class="stage"><div class="window" data-win="estudio" data-state="rest"></div></div>
+      <ul class="bullets">
+        <li><span class="bl">Sempre visível</span><p>O título e o BPM no topo, a coluna de letra centrada (660 px), o trilho esquerdo (88 px) com seções e um tick por barra, e a linha de transporte no rodapé.</p></li>
+        <li><span class="bl">Atrás de atalho</span><p>Inspetor em flyout (Ctrl+R), foco no trilho (Ctrl+M, depois ← → Enter), ajuda (F1). Nenhum painel lateral fixo.</p></li>
+        <li><span class="bl">Acerto</span><p>Orientação instantânea sem abrir nada: ticks mostram cheio, vazio e alvo, e a seção ativa é a única coisa no acento. O trilho nunca empurra o texto.</p></li>
+        <li><span class="bl">Compromisso</span><p>88 px fixos de largura, sempre. Acima de ~12 seções o trilho fica denso e precisa virar só ticks, com rótulos no painel do mapa.</p></li>
+      </ul>
+      <div class="thumbs">
+        <figure class="thumb">
+          <figcaption><span class="tn">1</span>Inspetor em flyout<kbd>Ctrl+R</kbd></figcaption>
+          <div class="tcanvas" data-crop="800,520"><div class="window" data-win="estudio" data-state="insp"></div></div>
+        </figure>
+        <figure class="thumb">
+          <figcaption><span class="tn">2</span>Trilho em foco<kbd>Ctrl+M</kbd></figcaption>
+          <div class="tcanvas" data-crop="0,20"><div class="window" data-win="estudio" data-state="focus"></div></div>
+        </figure>
+        <figure class="thumb">
+          <figcaption><span class="tn">3</span>Sem plano de estrutura<kbd>Ctrl+P</kbd></figcaption>
+          <div class="tcanvas" data-crop="0,0"><div class="window" data-win="estudio" data-state="empty"></div></div>
+        </figure>
+      </div>
+    </section>
+
+    <!-- ================= 03 · NADA ================= -->
+    <section class="dir" data-dir="nada">
+      <div class="dir-head">
+        <h2>Nada</h2>
+        <p class="concept">Só a letra, e uma linha de verdade no rodapé.</p>
+      </div>
+      <div class="stage"><div class="window" data-win="nada" data-state="rest"></div></div>
+      <ul class="bullets">
+        <li><span class="bl">Sempre visível</span><p>A letra de ponta a ponta e uma única linha de rodapé — arquivo · seção · tempo — que muda conforme o contexto.</p></li>
+        <li><span class="bl">Atrás de atalho</span><p>Mapa (Ctrl+M) sobreposto no topo, inspetor (Ctrl+R), dicas ao segurar Ctrl, transporte completo (Ctrl+L), atalhos (F1).</p></li>
+        <li><span class="bl">Acerto</span><p>A área de escrita é a janela inteira; o progresso do play é o próprio fio do rodapé; nenhum painel reflui o texto.</p></li>
+        <li><span class="bl">Compromisso</span><p>Sem rótulos à vista, a descoberta depende de segurar Ctrl ou do F1; a seção só aparece pelo nome no rodapé e pelas marcas de seção no texto.</p></li>
+      </ul>
+      <div class="thumbs">
+        <figure class="thumb">
+          <figcaption><span class="tn">1</span>Mapa convocado<kbd>Ctrl+M</kbd></figcaption>
+          <div class="tcanvas" data-crop="0,0"><div class="window" data-win="nada" data-state="map"></div></div>
+        </figure>
+        <figure class="thumb">
+          <figcaption><span class="tn">2</span>Inspetor chamado<kbd>Ctrl+R</kbd></figcaption>
+          <div class="tcanvas" data-crop="800,0"><div class="window" data-win="nada" data-state="insp"></div></div>
+        </figure>
+        <figure class="thumb">
+          <figcaption><span class="tn">3</span>Dicas ao segurar Ctrl<kbd>Ctrl</kbd></figcaption>
+          <div class="tcanvas" data-crop="400,540"><div class="window" data-win="nada" data-state="hints"></div></div>
+        </figure>
+        <figure class="thumb">
+          <figcaption><span class="tn">4</span>Transporte aberto<kbd>Ctrl+L</kbd></figcaption>
+          <div class="tcanvas" data-crop="0,540"><div class="window" data-win="nada" data-state="transport"></div></div>
+        </figure>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="page-foot">
+    <div class="legend">
+      <div><span class="lsw lsw-rh1"></span>Família [A–O] — sublinhado cheio + véu de tinta</div>
+      <div><span class="lsw lsw-rh2"></span>Família [O–U] — sublinhado pontilhado</div>
+      <div><span class="lsw lsw-ac"></span>Acento — só “aqui e agora”: linha ativa, seção ativa, play</div>
+      <div><span class="lsw lsw-ov"></span>Sílaba acima do compasso — peso da tinta, não cor</div>
+    </div>
+    <p class="palnote">O acento nos mockups é um exemplo quente (<code>#e8a15c</code> no escuro, <code>#b0521f</code> no claro) só para mostrar a disciplina de um acento só. No app ele vem de <code>theme.accent</code> — no tema Omarchy atual, <code>#8d8d8d</code>; a proposta é usar essa única cor exatamente nos mesmos lugares. O resto é neutro: fundo, tinta, muted e hairlines. Tipografia: uma face de leitura para a letra, mono só para números, tempos e URL, micro-rótulos em caixa alta espaçada. Conteúdo: “Fita na Moqueta”, 92 BPM, 5 seções, 16 barras — letra de exemplo com as sílabas contadas como no app.</p>
+  </footer>
+
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------- icons ---------- */
+  var ICO = {
+    pause:'<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><rect x="3.4" y="2.4" width="3.2" height="11.2" rx=".7" fill="currentColor"/><rect x="9.4" y="2.4" width="3.2" height="11.2" rx=".7" fill="currentColor"/></svg>',
+    play:'<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4.4 2.7v10.6a.6.6 0 0 0 .92.5l8.3-5.3a.6.6 0 0 0 0-1L5.32 2.2a.6.6 0 0 0-.92.5Z" fill="currentColor"/></svg>',
+    loop:'<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 7.4V6.2A2 2 0 0 1 4.8 4.2h7"/><path d="M10 2.4l1.9 1.8L10 6"/><path d="M13.2 8.6v1.2a2 2 0 0 1-2 2h-7"/><path d="M6 13.6L4.1 11.8 6 10"/></svg>',
+    vol:'<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 6.2h2.2L7.8 3.6v8.8L4.8 9.8H2.6Z"/><path d="M10 5.7a3.2 3.2 0 0 1 0 4.6"/></svg>'
+  };
+  var SP = '<span class="sp"></span>';
+
+  /* ---------- the lyric document (pt-BR, syllables match the app's counts) ---------- */
+  var DOC = [
+    {t:'marker', label:'Intro'},
+    {t:'line', syl:5, html:'linha um da intro'},
+    {t:'line', syl:5, html:'linha dois da intro'},
+    {t:'marker', label:'Verso 1', active:true},
+    {t:'line', syl:12, html:'piso bem <span class="rh f1">pesado</span>, vidro bem <span class="rh f1">fechado</span>'},
+    {t:'line', syl:12, active:true, caret:true, html:'clima tá <span class="rh f1 hot">gelado</span>, plano já <span class="rh f1 hot">traçado</span>'},
+    {t:'line', syl:13, html:'cada barra é tijolo, construo o <span class="rh f1">sobrado</span>'},
+    {t:'line', syl:13, html:'rimo no compasso, nunca fico <span class="rh f1">parado</span>'},
+    {t:'line', syl:13, html:'o caderno <span class="rh f2">calou</span> o que a rua <span class="rh f2">gritou</span>'},
+    {t:'line', syl:14, over:true, html:'e a fita <span class="rh f2">guardou</span> cada passo que eu dei'},
+    {t:'marker', label:'Refrão'},
+    {t:'line', syl:2, html:'canta um'}
+  ];
+
+  function rows(){
+    return DOC.map(function(r){
+      if(r.t === 'marker'){
+        return '<div class="row mk-row' + (r.active ? ' mk-act' : '') + '"><span class="gut"></span><span class="lyr"><span class="mk">' + r.label + '</span><i class="mkrule"></i></span></div>';
+      }
+      return '<div class="row' + (r.active ? ' row-act' : '') + '"><span class="gut' + (r.over ? ' over' : '') + '">' + r.syl + '</span><span class="lyr">' + r.html + (r.caret ? '<i class="caret"></i>' : '') + '</span></div>';
+    }).join('');
+  }
+
+  function seek(w){
+    return '<span class="seek" style="width:' + w + 'px"><i style="width:45%"></i><b style="left:45%"></b></span>';
+  }
+
+  /* ---------- shared inspector ---------- */
+  function inspectorFull(){
+    return '<div class="insp-head"><span class="lab">Inspetor</span>' + SP + '<span class="insp-x">×</span></div>'
+      + '<div class="ib"><div class="lab">Barra atual</div>'
+      + '<div class="istat"><span class="inum">12</span><span class="iunit">sílabas</span>' + SP + '<span class="itag">Equilibrado</span></div>'
+      + '<div class="iscale"><i style="left:46%"></i></div>'
+      + '<div class="iscale-cap"><span>leve</span><span>acima</span></div></div>'
+      + '<div class="ib"><div class="lab">Famílias de rima</div>'
+      + '<div class="ifam"><i class="sw sw1"></i><span class="ifk">[A–O]</span><span class="ifw">pesado · fechado · gelado · traçado · sobrado · parado</span></div>'
+      + '<div class="ifam"><i class="sw sw2"></i><span class="ifk">[O–U]</span><span class="ifw">calou · gritou · guardou</span></div></div>'
+      + '<div class="ib"><div class="lab">Banco fonético · [A–O]</div>'
+      + '<div class="ichips"><span>fechado</span><span>calado</span><span>pesado</span><span>gelado</span><span>dobrado</span><span>traçado</span><span>trocado</span><span>cobrado</span><span>blindado</span><span>gravado</span></div></div>'
+      + SP + '<div class="insp-foot">Ctrl+R fecha · Esc volta à letra</div>';
+  }
+  function inspectorCompact(){
+    return '<div class="insp-head"><span class="lab">Barra atual</span>' + SP + '<span class="insp-x">×</span></div>'
+      + '<div class="istat"><span class="inum">12</span><span class="iunit">sílabas</span>' + SP + '<span class="itag">Equilibrado</span></div>'
+      + '<div class="iscale"><i style="left:46%"></i></div>'
+      + '<div class="ifam"><i class="sw sw1"></i><span class="ifk">[A–O]</span><span class="ifw">pesado · fechado · gelado · traçado · sobrado · parado</span></div>'
+      + '<div class="ifam"><i class="sw sw2"></i><span class="ifk">[O–U]</span><span class="ifw">calou · gritou · guardou</span></div>'
+      + '<div class="insp-foot">Ctrl+R fecha</div>';
+  }
+
+  /* ============================================================
+     01 · PAPEL
+     ============================================================ */
+  function papPill(expanded){
+    if(!expanded){
+      return '<div class="p-pill">'
+        + '<span class="ibtn accent">' + ICO.pause + '</span>'
+        + '<span class="tnum">1:24</span>'
+        + seek(188)
+        + '<span class="tnum dim">3:07</span>'
+        + '<span class="iico">' + ICO.loop + '</span>'
+        + '</div>';
+    }
+    return '<div class="p-pill x">'
+      + '<div class="px-url">youtube.com/watch?v=dQw4w9WgXcQ</div>'
+      + '<div class="px-row">'
+      + '<span class="ibtn accent">' + ICO.pause + '</span>'
+      + '<span class="tnum">1:24</span>'
+      + seek(176)
+      + '<span class="tnum dim">3:07</span>'
+      + '<span class="iico">' + ICO.loop + '</span>'
+      + '<span class="p-vol">' + ICO.vol + '<span class="vseg"><i style="width:70%"></i></span></span>'
+      + '</div></div>';
+  }
+
+  function papMap(){
+    var S = [
+      {l:'Intro', f:2, t:2, pct:100},
+      {l:'Verso 1', f:6, t:8, pct:75, act:true},
+      {l:'Refrão', f:1, t:4, pct:25},
+      {l:'Ponte', zero:true},
+      {l:'Outro', f:0, t:2, pct:0}
+    ];
+    var body = S.map(function(s){
+      if(s.zero){
+        return '<div class="pm-row zero"><span class="pm-lab">Ponte <em>sem barras</em></span><span class="pm-prog zero"></span><span class="pm-cnt">—</span></div>';
+      }
+      return '<div class="pm-row' + (s.act ? ' act' : '') + '"><span class="pm-lab">' + s.l + '</span><span class="pm-prog"><i style="width:' + s.pct + '%"></i></span><span class="pm-cnt">' + s.f + '/' + s.t + '</span></div>';
+    }).join('');
+    return '<div class="p-map">'
+      + '<div class="pm-head"><span class="lab">Mapa</span><span class="pm-title">Fita na Moqueta</span>' + SP + '<span class="pm-total">9/16 barras</span></div>'
+      + body
+      + '<div class="pm-foot">Ctrl+M fecha · clique ou use ← → Enter para pular de seção</div>'
+      + '</div>';
+  }
+
+  function papelHTML(state){
+    var segs = [['2','100%',0],['8','75%',1],['4','25%',0],['2','0%',0]];
+    var rail = segs.map(function(s){
+      return '<span class="seg' + (s[2] ? ' act' : '') + '" style="flex:' + s[0] + '"><i style="width:' + s[1] + '"></i></span>';
+    }).join('');
+    return '<header class="p-top">'
+      + '<span class="p-name">Fita na Moqueta</span>'
+      + '<span class="p-dot" title="salvo"></span>'
+      + SP
+      + '<span class="p-q">?</span>'
+      + '</header>'
+      + '<div class="p-rail">' + rail + '</div>'
+      + (state === 'map' ? papMap() : '')
+      + '<div class="p-body"><div class="p-col">' + rows() + '</div></div>'
+      + papPill(state === 'transport')
+      + (state === 'inspector' ? '<aside class="p-insp">' + inspectorFull() + '</aside>' : '');
+  }
+
+  /* ============================================================
+     02 · ESTÚDIO
+     ============================================================ */
+  function estRailSecs(){
+    var S = [['Intro',2,2],['Verso 1',6,8],['Refrão',1,4],['Ponte',0,0],['Outro',0,2]];
+    return S.map(function(s, i){
+      var label = s[0], filled = s[1], target = s[2], act = (i === 1);
+      if(target === 0){
+        return '<div class="er-sec z"><div class="er-lab">' + label + '</div><span class="er-zero"></span></div>';
+      }
+      var ticks = '';
+      for(var j = 0; j < target; j++){
+        ticks += '<i' + (j < filled ? ' class="f"' : '') + '></i>';
+      }
+      return '<div class="er-sec' + (act ? ' act' : '') + '"><div class="er-lab">' + label + '</div><div class="er-ticks">' + ticks + '</div></div>';
+    }).join('');
+  }
+
+  function estudioHTML(state){
+    var rail;
+    if(state === 'empty'){
+      rail = '<div class="er-head">Mapa</div><div class="er-empty"><span>sem plano</span><kbd>Ctrl+P</kbd></div>';
+    } else {
+      rail = '<div class="er-head">Mapa</div>' + estRailSecs()
+        + (state === 'focus' ? '<div class="er-keys"><kbd>←</kbd><kbd>→</kbd><kbd>Enter</kbd><kbd>Esc</kbd></div>' : '');
+    }
+    return '<aside class="e-rail' + (state === 'focus' ? ' is-focus' : '') + '">' + rail + '</aside>'
+      + '<div class="e-main">'
+      + '<header class="e-top"><div class="e-in"><span class="e-name">Fita na Moqueta</span>' + SP + '<span class="e-meta">92 BPM</span><span class="e-dot"></span><span class="e-meta">salvo</span></div></header>'
+      + '<div class="e-body"><div class="e-col">' + rows() + '</div></div>'
+      + '<footer class="e-tr"><div class="e-in">'
+      + '<span class="ibtn accent">' + ICO.pause + '</span>'
+      + '<span class="tnum">1:24</span>'
+      + seek(168)
+      + '<span class="tnum dim">3:07</span>'
+      + '<span class="iico">' + ICO.loop + '</span>'
+      + '<span class="e-vol">' + ICO.vol + '<span class="vseg"><i style="width:70%"></i></span></span>'
+      + SP
+      + '<span class="e-url">youtu.be/dQw4w9WgXcQ</span>'
+      + '</div></footer>'
+      + '</div>'
+      + (state === 'insp' ? '<div class="e-fly">' + inspectorCompact() + '</div>' : '');
+  }
+
+  /* ============================================================
+     03 · NADA
+     ============================================================ */
+  function nadaMap(){
+    var S = [
+      {l:'Intro', f:2, t:2, pct:100, flex:2},
+      {l:'Verso 1', f:6, t:8, pct:75, flex:8, act:true},
+      {l:'Refrão', f:1, t:4, pct:25, flex:4},
+      {l:'Ponte', zero:true, flex:1.6},
+      {l:'Outro', f:0, t:2, pct:0, flex:2}
+    ];
+    var blocks = S.map(function(s){
+      if(s.zero){
+        return '<div class="nm-sec zero" style="flex:' + s.flex + '"><div class="nm-top"><span class="nm-lab">Ponte</span><span class="nm-cnt">sem barras</span></div><span class="nm-track zero"></span></div>';
+      }
+      return '<div class="nm-sec' + (s.act ? ' act' : '') + '" style="flex:' + s.flex + '"><div class="nm-top"><span class="nm-lab">' + s.l + '</span><span class="nm-cnt">' + s.f + '/' + s.t + '</span></div><span class="nm-track"><i style="width:' + s.pct + '%"></i></span></div>';
+    }).join('');
+    return '<div class="n-map"><span class="lab">Mapa</span><div class="nm-secs">' + blocks + '</div><span class="n-map-hint">Ctrl+M fecha</span></div>';
+  }
+
+  function nadaHTML(state){
+    return (state === 'map' ? nadaMap() : '')
+      + '<main class="n-body"><div class="n-col">' + rows() + '</div></main>'
+      + (state === 'insp' ? '<div class="n-insp">' + inspectorCompact() + '</div>' : '')
+      + (state === 'hints'
+        ? '<div class="n-hints"><span><kbd>Ctrl+L</kbd> link</span><span><kbd>Ctrl+M</kbd> mapa</span><span><kbd>Ctrl+R</kbd> inspetor</span><span><kbd>F1</kbd> atalhos</span></div>'
+        : '')
+      + (state === 'transport'
+        ? '<div class="n-tx">'
+          + '<span class="n-url">youtube.com/watch?v=dQw4w9WgXcQ</span>'
+          + '<span class="vsep"></span>'
+          + '<span class="ibtn accent">' + ICO.pause + '</span>'
+          + '<span class="tnum">1:24</span>'
+          + seek(190)
+          + '<span class="tnum dim">3:07</span>'
+          + '<span class="iico">' + ICO.loop + '</span>'
+          + '<span class="p-vol">' + ICO.vol + '<span class="vseg"><i style="width:70%"></i></span></span>'
+          + SP
+          + '<span class="n-esc">Esc fecha</span>'
+          + '</div>'
+        : '')
+      + '<footer class="n-status">'
+      + '<i class="n-seek"><b style="width:45%"></b></i>'
+      + '<div class="n-grp"><span class="n-file">fita-na-moqueta.txt</span><i class="n-d"></i><span class="n-sec">Verso 1</span><i class="n-d"></i><span class="n-cnt">6/8</span></div>'
+      + SP
+      + '<div class="n-grp"><span class="ibtn accent">' + ICO.pause + '</span><span class="n-time">1:24 <em>/ 3:07</em></span><i class="n-d"></i><span class="n-meta">92 BPM</span><i class="n-d"></i><span class="n-meta">salvo</span></div>'
+      + '</footer>';
+  }
+
+  /* ============================================================
+     Render + fit + controls
+     ============================================================ */
+  function win(dir, state){
+    if(dir === 'papel') return papelHTML(state);
+    if(dir === 'estudio') return estudioHTML(state);
+    return nadaHTML(state);
+  }
+
+  document.querySelectorAll('[data-win]').forEach(function(el){
+    el.innerHTML = win(el.dataset.win, el.dataset.state || 'rest');
+  });
+
+  function fit(){
+    document.querySelectorAll('.dir.on .stage').forEach(function(st){
+      if(st.clientWidth) st.style.setProperty('--k', (st.clientWidth / 1440).toFixed(4));
+    });
+    document.querySelectorAll('.dir.on .tcanvas').forEach(function(tc){
+      var w = tc.clientWidth;
+      if(!w) return;
+      var xy = (tc.dataset.crop || '0,0').split(',');
+      tc.style.setProperty('--tk', (w / 640).toFixed(4));
+      tc.style.setProperty('--cx', xy[0].trim());
+      tc.style.setProperty('--cy', xy[1].trim());
+    });
+  }
+
+  document.querySelectorAll('.tab').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      document.querySelectorAll('.tab').forEach(function(b){ b.classList.toggle('on', b === btn); b.setAttribute('aria-selected', b === btn ? 'true' : 'false'); });
+      document.querySelectorAll('.dir').forEach(function(d){ d.classList.toggle('on', d.dataset.dir === btn.dataset.tab); });
+      fit();
+      requestAnimationFrame(fit);
+    });
+  });
+
+  document.querySelectorAll('[data-theme-btn]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      document.documentElement.setAttribute('data-theme', btn.dataset.themeBtn);
+      document.querySelectorAll('[data-theme-btn]').forEach(function(b){ b.classList.toggle('on', b === btn); });
+    });
+  });
+
+  fit();
+  requestAnimationFrame(fit);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  if(window.ResizeObserver){
+    var ro = new ResizeObserver(function(){ fit(); });
+    ro.observe(document.body);
+  }
+})();
+</script>
+</body>
+</html>
