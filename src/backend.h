@@ -187,7 +187,7 @@ private:
     QString m_stencilTitle;
     QString m_stencilText;
     int m_stencilRevision = 0;
-    bool m_inspectorOpen = true;
+    bool m_inspectorOpen = false;
 
     int m_bpm = 125;
     bool m_metronomeRunning = false;
@@ -196,7 +196,7 @@ private:
     QElapsedTimer m_tapClock;
     QVector<qint64> m_tapIntervals;
 
-    int m_fontSize = 14;
+    int m_fontSize = 19;
     QTimer m_analyzeDebounce;
 
     Phonetics::DocumentAnalysis m_analysis;

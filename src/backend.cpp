@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -8,8 +9,10 @@
 #include <QStandardPaths>
 #include <QTextBlock>
 #include <algorithm>
+#include <cmath>
 
 #include "filepicker.h"
+#include "lyrictextedit.h"
 #include "portalfilepicker.h"
 #include "raphighlighter.h"
 #include "theme.h"
@@ -55,6 +58,7 @@ Backend::Backend(Theme *theme, FilePicker *picker, QObject *parent)
       m_theme(theme),
       m_picker(picker ? picker : new PortalFilePicker(this)) {
     m_player = new YtPlayer(this);
+    registerLyricTextEditType();
     m_analyzeDebounce.setSingleShot(true);
     m_analyzeDebounce.setInterval(45);
     connect(&m_analyzeDebounce, &QTimer::timeout, this, &Backend::runAnalysis);
@@ -128,6 +132,7 @@ void Backend::attachDocument(QQuickTextDocument *quickDoc) {
     if (m_doc) {
         m_highlighter = new RapHighlighter(m_doc, m_theme);
         m_highlighter->setMode(static_cast<RapHighlighter::Mode>(m_highlightMode));
+        m_highlighter->setCursorPosition(m_cursorLine, m_cursorColumn);
         runAnalysis();
     }
 }
@@ -408,6 +413,8 @@ void Backend::updateCursorPosition(int position) {
         const int lastNl = text.lastIndexOf(u'\n', clamped - 1);
         m_cursorColumn = lastNl < 0 ? clamped : (clamped - lastNl - 1);
     }
+    if (m_highlighter)
+        m_highlighter->setCursorPosition(m_cursorLine, m_cursorColumn);
     refreshActiveLineTelemetry();
     rebuildSongMap();
     emit cursorChanged();
@@ -569,22 +576,22 @@ void Backend::setBpm(int bpm) {
 }
 
 void Backend::zoomIn() {
-    if (m_fontSize < 26) {
+    if (m_fontSize < 32) {
         ++m_fontSize;
         emit fontSizeChanged();
     }
 }
 
 void Backend::zoomOut() {
-    if (m_fontSize > 10) {
+    if (m_fontSize > 14) {
         --m_fontSize;
         emit fontSizeChanged();
     }
 }
 
 void Backend::resetZoom() {
-    if (m_fontSize != 14) {
-        m_fontSize = 14;
+    if (m_fontSize != 19) {
+        m_fontSize = 19;
         emit fontSizeChanged();
     }
 }
@@ -613,13 +620,14 @@ void Backend::rebuildMetricsAndFamilies() {
         row.insert(QStringLiteral("density"), static_cast<int>(la.density));
         row.insert(QStringLiteral("barTag"), la.barTag);
         row.insert(QStringLiteral("family"), la.dominantFamily);
-        row.insert(QStringLiteral("color"),
-                   la.dominantColorSlot >= 0 ? RapHighlighter::familyColor(m_theme, la.dominantColorSlot)
-                                             : QColor(Qt::transparent));
+        row.insert(QStringLiteral("color"), QColor(Qt::transparent));
+        row.insert(QStringLiteral("colorSlot"), la.dominantColorSlot);
         m_lineMetrics.append(row);
     }
 
     m_rhymeFamilies.clear();
+    QColor familyInk = m_theme ? m_theme->foreground() : QColor(230, 230, 233);
+    familyInk.setAlphaF(0.85);
     const int limit = std::min(12, static_cast<int>(m_analysis.families.size()));
     for (int i = 0; i < limit; ++i) {
         const auto &f = m_analysis.families[i];
@@ -628,7 +636,8 @@ void Backend::rebuildMetricsAndFamilies() {
         item.insert(QStringLiteral("display"), f.display);
         item.insert(QStringLiteral("count"), f.occurrences);
         item.insert(QStringLiteral("words"), f.words.mid(0, 8));
-        item.insert(QStringLiteral("color"), RapHighlighter::familyColor(m_theme, f.colorSlot));
+        item.insert(QStringLiteral("color"), familyInk);
+        item.insert(QStringLiteral("colorSlot"), f.colorSlot);
         m_rhymeFamilies.append(item);
     }
 }
@@ -637,7 +646,6 @@ void Backend::refreshActiveLineTelemetry() {
     QVariantMap stats;
     QString targetKey;
     QString targetDisplay;
-    int targetSlot = -1;
     QStringList lineWords;
 
     if (m_cursorLine >= 0 && m_cursorLine < m_analysis.lines.size()) {
@@ -676,7 +684,6 @@ void Backend::refreshActiveLineTelemetry() {
         if (picked) {
             targetKey = picked->rhymeKey;
             targetDisplay = picked->displayFamily;
-            targetSlot = picked->colorSlot;
             stats.insert(QStringLiteral("focusWord"), picked->cleanWord);
             stats.insert(QStringLiteral("focusSyllables"), picked->syllables);
         }
@@ -692,12 +699,10 @@ void Backend::refreshActiveLineTelemetry() {
     if (targetKey.isEmpty() && !m_analysis.families.isEmpty()) {
         targetKey = m_analysis.families.first().key;
         targetDisplay = m_analysis.families.first().display;
-        targetSlot = m_analysis.families.first().colorSlot;
     }
 
     m_activeLineStats = stats;
     m_activeRhymeFamily = targetDisplay;
-    m_activeRhymeColor = targetSlot >= 0 ? RapHighlighter::familyColor(m_theme, targetSlot)
-                                         : (m_theme ? m_theme->accent() : QColor("#7aa2f7"));
+    m_activeRhymeColor = m_theme ? m_theme->foreground() : QColor(230, 230, 233);
     m_wordSuggestions = Phonetics::suggestionsForFamily(targetKey, lineWords);
 }

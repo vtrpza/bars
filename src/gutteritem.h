@@ -6,8 +6,8 @@
 
 class Theme;
 
-// High-FPS painted editor gutter drawing line numbers, BPM-calibrated syllable
-// pills, and active rhyme-family accent ticks synced to the QTextDocument layout.
+// High-FPS painted editor gutter drawing only syllable counts and the active-line
+// accent tick, aligned to the QTextDocument layout.
 class GutterItem : public QQuickPaintedItem {
     Q_OBJECT
     Q_PROPERTY(QQuickTextDocument *document READ document WRITE setDocument NOTIFY changed)
@@ -18,6 +18,8 @@ class GutterItem : public QQuickPaintedItem {
     Q_PROPERTY(int cursorLine READ cursorLine WRITE setCursorLine NOTIFY changed)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY changed)
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY changed)
+    Q_PROPERTY(bool rightToLeft READ rightToLeft WRITE setRightToLeft NOTIFY changed)
+    Q_PROPERTY(int lineHeight READ lineHeight WRITE setLineHeight NOTIFY changed)
 
 public:
     explicit GutterItem(QQuickItem *parent = nullptr);
@@ -46,6 +48,12 @@ public:
     QString fontFamily() const { return m_fontFamily; }
     void setFontFamily(const QString &family);
 
+    bool rightToLeft() const { return m_rightToLeft; }
+    void setRightToLeft(bool rightToLeft);
+
+    int lineHeight() const { return m_lineHeight; }
+    void setLineHeight(int height);
+
     void paint(QPainter *painter) override;
 
 signals:
@@ -58,6 +66,8 @@ private:
     qreal m_contentY = 0.0;
     qreal m_topPadding = 12.0;
     int m_cursorLine = 0;
-    int m_fontSize = 14;
+    int m_fontSize = 19;
+    int m_lineHeight = 34;
     QString m_fontFamily = QStringLiteral("JetBrainsMono Nerd Font");
+    bool m_rightToLeft = false;
 };

@@ -33,7 +33,10 @@ jobs:
             # Temporary fallback until the package recipe lands in omarchy-pkgs.
             deps=(qt6-base qt6-declarative qt6-svg qt6-wayland)
           fi
-          pacman -S --noconfirm --needed base-devel cmake dbus "${deps[@]%%[<>=]*}"
+          # fontconfig alone ships no fonts; layout tests measure rendered text, so
+          # install the sans and mono faces the desktop build uses.
+          pacman -S --noconfirm --needed base-devel cmake dbus ttf-liberation \
+            ttf-jetbrains-mono-nerd "${deps[@]%%[<>=]*}"
 
       - name: Set up a user and a locale like a desktop's
         # Root can read any file, so tests about unreadable ones need an ordinary user, with a second group for tests that change a file's group; and the container generates no locale.
