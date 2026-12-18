@@ -35,6 +35,11 @@ ApplicationWindow {
     property string pendingAction: ""
     property bool savedFlash: false
 
+    readonly property var songMapModel: {
+        const rows = backend.songMap
+        return win.rightToLeft ? rows.slice().reverse() : rows
+    }
+
     function colorForDensity(level) {
         if (level === 1)
             return theme.colors.cyan || theme.accent
@@ -81,6 +86,119 @@ ApplicationWindow {
         if (mode === 1)
             return qsTr("Rhymes")
         return qsTr("Clean")
+    }
+
+    function colorForKind(kind) {
+        if (kind === "intro")
+            return theme.colors.cyan || theme.accent
+        if (kind === "verse")
+            return theme.colors.blue || theme.colors.magenta || theme.accent
+        if (kind === "chorus")
+            return theme.colors.green || theme.accent
+        if (kind === "bridge")
+            return theme.colors.yellow || theme.accent
+        if (kind === "interlude")
+            return theme.colors.magenta || theme.accent
+        if (kind === "outro")
+            return theme.colors.red || theme.accent
+        return win.mutedColor
+    }
+
+    function glyphForKind(kind) {
+        if (kind === "intro")
+            return "▷"
+        if (kind === "verse")
+            return "≡"
+        if (kind === "chorus")
+            return "★"
+        if (kind === "bridge")
+            return "↔"
+        if (kind === "interlude")
+            return "◇"
+        if (kind === "outro")
+            return "■"
+        return "•"
+    }
+
+    function labelForState(state) {
+        if (state === "empty")
+            return qsTr("Empty")
+        if (state === "in_progress")
+            return qsTr("In progress")
+        if (state === "complete")
+            return qsTr("Complete")
+        if (state === "no_bars")
+            return qsTr("No bars")
+        return ""
+    }
+
+    function colorForState(state) {
+        if (state === "complete")
+            return theme.colors.green || theme.accent
+        if (state === "in_progress")
+            return theme.accent
+        return win.mutedColor
+    }
+
+    function activateSection(index) {
+        const position = backend.sectionStartPosition(index)
+        if (position < 0)
+            return
+        editor.deselect()
+        editor.cursorPosition = position
+        editor.forceActiveFocus()
+        editorFlick.ensureCursorVisible(editor.cursorRectangle)
+        backend.updateCursorPosition(position)
+    }
+
+    function focusSongMapEntry(target, remainingAttempts) {
+        if (songMapList.currentIndex !== target || target < 0 || target >= songMapList.count)
+            return
+        const entry = songMapList.itemAtIndex(target)
+        if (entry) {
+            entry.forceActiveFocus()
+            return
+        }
+        if (remainingAttempts > 0) {
+            Qt.callLater(function() {
+                win.focusSongMapEntry(target, remainingAttempts - 1)
+            })
+        }
+    }
+
+    function focusAdjacentSection(index, step) {
+        const target = index + step
+        if (target < 0 || target >= songMapList.count)
+            return
+        songMapList.currentIndex = target
+        songMapList.positionViewAtIndex(target, ListView.Contain)
+        Qt.callLater(function() {
+            win.focusSongMapEntry(target, 4)
+        })
+    }
+
+    function toggleSongMapFocus() {
+        if (songMapList.activeFocus) {
+            editor.forceActiveFocus()
+            return
+        }
+        if (!backend.hasPlan || songMapList.count <= 0)
+            return
+        let planIndex = backend.activeSectionIndex
+        if (planIndex < 0)
+            planIndex = 0
+        const target = win.rightToLeft ? songMapList.count - 1 - planIndex : planIndex
+        if (target < 0 || target >= songMapList.count)
+            return
+        songMapList.currentIndex = target
+        songMapList.positionViewAtIndex(target, ListView.Contain)
+        Qt.callLater(function() {
+            win.focusSongMapEntry(target, 4)
+        })
+    }
+
+    function returnFocusToEditor() {
+        editor.forceActiveFocus()
     }
 
     function guardDirty(actionName) {
@@ -159,6 +277,14 @@ ApplicationWindow {
             win.savedFlash = true
             savedTimer.restart()
         }
+        function onSongMapChanged() { mapFollowTimer.restart() }
+        function onPlanChanged() { mapFollowTimer.restart() }
+    }
+
+    Timer {
+        id: mapFollowTimer
+        interval: 0
+        onTriggered: if (backend.hasPlan) songMapList.followActive()
     }
 
     Timer {
@@ -171,6 +297,8 @@ ApplicationWindow {
     Shortcut { sequence: "F1"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Ctrl+?"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.guardDirty("open") }
+    Shortcut { sequence: "Ctrl+P"; onActivated: backend.requestLoadPlan() }
+    Shortcut { sequence: "Ctrl+M"; onActivated: win.toggleSongMapFocus() }
     Shortcut { sequence: "Ctrl+S"; onActivated: backend.save() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: backend.requestSaveAs() }
     Shortcut { sequence: "Ctrl+N"; onActivated: win.guardDirty("new") }
@@ -437,6 +565,7 @@ ApplicationWindow {
             // ERROR BANNER (visible only on I/O or portal errors)
             // ================================================================
             Rectangle {
+                objectName: "errorBanner"
                 visible: backend.errorMessage !== ""
                 Layout.fillWidth: true
                 Layout.preferredHeight: 34
@@ -447,6 +576,7 @@ ApplicationWindow {
                     anchors.leftMargin: 14
                     anchors.rightMargin: 8
                     Label {
+                        objectName: "errorText"
                         Layout.fillWidth: true
                         text: backend.errorMessage
                         color: theme.colors.red || "#f7768e"
@@ -454,6 +584,7 @@ ApplicationWindow {
                         elide: Text.ElideRight
                     }
                     ToolButton {
+                        objectName: "errorDismissButton"
                         text: "×"
                         focusPolicy: Qt.NoFocus
                         onClicked: backend.clearError()
@@ -574,8 +705,322 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
 
+                    // Always-present song map strip directly above gutter + editor.
+                    Rectangle {
+                        id: songMapStrip
+                        objectName: "songMap"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: songMapColumn.implicitHeight + 12
+                        color: win.surfaceColor
+
+                        ColumnLayout {
+                            id: songMapColumn
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            anchors.topMargin: 6
+                            spacing: 5
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 4
+
+                                Label {
+                                    objectName: "songMapHeading"
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: qsTr("SONG MAP")
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    font.letterSpacing: 0.6
+                                    color: Qt.alpha(theme.foreground, 0.60)
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    objectName: "songMapTitle"
+                                    visible: backend.hasPlan && songMapStrip.width > 330
+                                    Layout.maximumWidth: 220
+                                    Layout.minimumWidth: 0
+                                    text: backend.planTitle
+                                    font.pixelSize: 11
+                                    color: theme.foreground
+                                    elide: Text.ElideRight
+                                }
+
+                                ToolButton {
+                                    objectName: "loadPlanButton"
+                                    text: qsTr("Load plan")
+                                    implicitHeight: 22
+                                    leftPadding: 4
+                                    rightPadding: 4
+                                    topPadding: 0
+                                    bottomPadding: 0
+                                    font.pixelSize: 10
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    onClicked: backend.requestLoadPlan()
+                                }
+
+                                ToolButton {
+                                    objectName: "clearPlanButton"
+                                    visible: backend.hasPlan
+                                    text: qsTr("Clear")
+                                    implicitHeight: 22
+                                    leftPadding: 4
+                                    rightPadding: 4
+                                    topPadding: 0
+                                    bottomPadding: 0
+                                    font.pixelSize: 10
+                                    Material.roundedScale: theme.radius
+                                    focusPolicy: Qt.NoFocus
+                                    onClicked: backend.clearPlan()
+                                }
+                            }
+
+                            ListView {
+                                id: songMapList
+                                objectName: "songMapList"
+                                visible: backend.hasPlan
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 58
+                                orientation: ListView.Horizontal
+                                spacing: 4
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                LayoutMirroring.enabled: false
+                                model: win.songMapModel
+                                ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+                                onCountChanged: mapFollowTimer.restart()
+                                onWidthChanged: if (visible) mapFollowTimer.restart()
+                                Component.onCompleted: mapFollowTimer.restart()
+
+                                function followActive() {
+                                    if (!backend.hasPlan || count <= 0)
+                                        return
+                                    let index = backend.activeSectionIndex
+                                    if (index < 0)
+                                        index = win.rightToLeft ? count - 1 : 0
+                                    else if (win.rightToLeft)
+                                        index = count - 1 - index
+                                    if (index >= count)
+                                        index = count - 1
+                                    positionViewAtIndex(index, ListView.Contain)
+                                }
+
+                                delegate: Rectangle {
+                                    id: sectionCard
+                                    objectName: "songMapEntry"
+                                    required property var modelData
+                                    required property int index
+                                    readonly property string entryLabel: modelData.label || ""
+                                    readonly property string kindKey: modelData.kind || ""
+                                    readonly property string stateKey: modelData.state || ""
+                                    readonly property int targetBars: modelData.targetBars || 0
+                                    readonly property int filledBars: modelData.filledBars || 0
+                                    readonly property int excessBars: modelData.excessBars || 0
+                                    readonly property bool active: modelData.active === true
+                                    readonly property int planIndex: win.rightToLeft
+                                                                            ? backend.songMap.length - 1 - index
+                                                                            : index
+                                    readonly property color kindColor: win.colorForKind(kindKey)
+                                    readonly property color stateColor: win.colorForState(stateKey)
+
+                                    width: 150
+                                    height: 52
+                                    radius: Math.min(6, Math.max(2, theme.radius))
+                                    color: active
+                                           ? Qt.alpha(theme.accent, theme.light ? 0.13 : 0.20)
+                                           : (sectionMouse.containsMouse
+                                              ? Qt.alpha(theme.accent, theme.light ? 0.07 : 0.10)
+                                              : win.elevatedColor)
+                                    border.color: active || sectionCard.activeFocus
+                                                  ? theme.accent
+                                                  : (sectionMouse.containsMouse
+                                                     ? Qt.alpha(theme.accent, 0.60)
+                                                     : win.borderColor)
+                                    border.width: active || sectionCard.activeFocus ? 2 : 1
+                                    activeFocusOnTab: true
+                                    LayoutMirroring.enabled: win.rightToLeft
+                                    LayoutMirroring.childrenInherit: true
+
+                                    Keys.onReturnPressed: win.activateSection(planIndex)
+                                    Keys.onEnterPressed: win.activateSection(planIndex)
+                                    Keys.onSpacePressed: win.activateSection(planIndex)
+                                    Keys.onEscapePressed: function(event) {
+                                        win.returnFocusToEditor()
+                                        event.accepted = true
+                                    }
+                                    Keys.onLeftPressed: win.focusAdjacentSection(index, win.rightToLeft ? 1 : -1)
+                                    Keys.onRightPressed: win.focusAdjacentSection(index, win.rightToLeft ? -1 : 1)
+
+                                    MouseArea {
+                                        id: sectionMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: win.activateSection(sectionCard.planIndex)
+                                    }
+
+                                    ToolTip.visible: sectionMouse.containsMouse
+                                    ToolTip.text: sectionCard.entryLabel
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 6
+                                        anchors.rightMargin: 6
+                                        anchors.topMargin: 6
+                                        anchors.bottomMargin: 6
+                                        spacing: 4
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 3
+                                            Layout.fillHeight: true
+                                            radius: 1.5
+                                            color: sectionCard.active ? theme.accent : "transparent"
+                                        }
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 18
+                                            Layout.preferredHeight: 18
+                                            Layout.alignment: Qt.AlignVCenter
+                                            radius: Math.min(4, Math.max(2, theme.radius))
+                                            color: Qt.alpha(sectionCard.kindColor, theme.light ? 0.16 : 0.22)
+
+                                            Label {
+                                                anchors.centerIn: parent
+                                                text: win.glyphForKind(sectionCard.kindKey)
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                                color: sectionCard.kindColor
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: true
+                                            spacing: 1
+
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 3
+
+                                                Label {
+                                                    objectName: "sectionEntryLabel"
+                                                    Layout.fillWidth: true
+                                                    Layout.minimumWidth: 0
+                                                    text: sectionCard.entryLabel
+                                                    elide: Text.ElideRight
+                                                    font.pixelSize: 11
+                                                    font.bold: sectionCard.active
+                                                    color: theme.foreground
+                                                }
+
+                                                Label {
+                                                    objectName: "sectionEntryExcess"
+                                                    visible: sectionCard.excessBars > 0 && sectionCard.targetBars > 0
+                                                    text: qsTr("+%1").arg(sectionCard.excessBars)
+                                                    font.family: win.monoFont
+                                                    font.pixelSize: 9
+                                                    font.bold: true
+                                                    color: theme.colors.yellow || theme.accent
+                                                }
+
+                                                Label {
+                                                    objectName: "sectionEntryActiveMarker"
+                                                    visible: sectionCard.active
+                                                    text: win.rightToLeft ? "◀" : "▶"
+                                                    font.pixelSize: 9
+                                                    color: theme.accent
+                                                }
+                                            }
+
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 4
+
+                                                Label {
+                                                    objectName: "sectionEntryCounts"
+                                                    text: qsTr("%1/%2 bars")
+                                                          .arg(sectionCard.filledBars)
+                                                          .arg(sectionCard.targetBars)
+                                                    font.family: win.monoFont
+                                                    font.pixelSize: 9
+                                                    color: Qt.alpha(theme.foreground, 0.68)
+                                                }
+                                            }
+
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 4
+
+                                                Rectangle {
+                                                    Layout.fillWidth: true
+                                                    Layout.preferredHeight: 4
+                                                    Layout.alignment: Qt.AlignVCenter
+                                                    radius: 2
+                                                    color: Qt.alpha(theme.foreground, 0.18)
+
+                                                    Rectangle {
+                                                        objectName: "sectionEntryProgress"
+                                                        x: win.rightToLeft ? parent.width - width : 0
+                                                        width: sectionCard.targetBars > 0
+                                                               ? parent.width * Math.min(1,
+                                                                   sectionCard.filledBars / sectionCard.targetBars)
+                                                               : 0
+                                                        height: parent.height
+                                                        radius: 2
+                                                        color: sectionCard.stateColor
+                                                    }
+                                                }
+
+                                                Label {
+                                                    objectName: "sectionEntryState"
+                                                    text: win.labelForState(sectionCard.stateKey)
+                                                    font.pixelSize: 9
+                                                    color: sectionCard.active
+                                                           ? theme.accent
+                                                           : (sectionCard.stateKey === "complete"
+                                                              ? (theme.colors.green || theme.accent)
+                                                              : (sectionCard.stateKey === "in_progress"
+                                                                 ? theme.accent
+                                                                 : Qt.alpha(theme.foreground, 0.55)))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Label {
+                                objectName: "songMapEmpty"
+                                visible: !backend.hasPlan
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                font.pixelSize: 11
+                                color: Qt.alpha(theme.foreground, 0.72)
+                                text: qsTr("No structure plan loaded — press Ctrl+P or click Load plan.")
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 1
+                            color: win.borderColor
+                        }
+                    }
+
                     RowLayout {
-                        anchors.fill: parent
+                        anchors.top: songMapStrip.bottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
                         spacing: 0
 
                         // High-FPS C++ painted gutter synced to editorFlick.contentY.
@@ -1067,6 +1512,8 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "Ctrl+O / Ctrl+S", action: qsTr("Open / Save file") },
+                    { keys: "Ctrl+P", action: qsTr("Load a structure plan (.bars.json)") },
+                    { keys: "Ctrl+M", action: qsTr("Focus the song map") },
                     { keys: "Ctrl+H", action: qsTr("Cycle highlight mode (Auto / Rhymes / Clean)") },
                     { keys: "Ctrl+D", action: qsTr("Show or hide the stencil pane") },
                     { keys: "Ctrl+Shift+D", action: qsTr("Pin current file as stencil & trace over") },
