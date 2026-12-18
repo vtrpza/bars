@@ -58,9 +58,17 @@ void RapHighlighter::setCursorLine(int line) {
 void RapHighlighter::setCursorPosition(int line, int column) {
     if (m_cursorLine == line && m_cursorColumn == column)
         return;
+    const int oldLine = m_cursorLine;
+    const int oldHot = hotSlot();
     m_cursorLine = line;
     m_cursorColumn = column;
+    const int newHot = hotSlot();
+    // Only the active line (section accent) and the hot family slot affect
+    // formatting; movement inside the same line/word is a no-op redraw-wise.
+    if (line == oldLine && oldHot == newHot)
+        return;
     rehighlight();
+    ++m_rehighlightCount;
 }
 
 void RapHighlighter::refreshPalette() {

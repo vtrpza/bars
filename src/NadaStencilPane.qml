@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
+import Bars 1.0
 
 Rectangle {
     id: root
@@ -11,7 +12,10 @@ Rectangle {
     property bool hasStencil: false
     property bool rightToLeft: false
     property alias stencilText: stencilEdit.text
-    property alias stencilTextDocument: stencilEdit.textDocument
+    // Not a property alias: stencilEdit.textDocument is a revisioned inherited
+    // QQuickTextEdit property, and the Qt 6.12 QML disk-cache alias resolver
+    // loops forever if it cannot resolve that alias target.
+    readonly property var stencilTextDocument: stencilEdit.textDocument
 
     signal escapeRequested()
 
@@ -72,7 +76,7 @@ Rectangle {
             text: qsTr("STENCIL · %1").arg(root.stencilTitle !== ""
                                            ? root.stencilTitle : qsTr("Reference"))
             font.family: "JetBrainsMono Nerd Font"
-            font.pixelSize: 10
+            font.pixelSize: 9
             font.weight: 600
             font.letterSpacing: 1.7
             color: tk.ink72
@@ -95,6 +99,7 @@ Rectangle {
                 text: "×"
                 font.pixelSize: 14
                 color: stencilCloseHover.hovered ? tk.ink100 : tk.ink45
+                Behavior on color { ColorAnimation { duration: tk.hoverMs } }
             }
             HoverHandler { id: stencilCloseHover }
             MouseArea {
@@ -153,7 +158,7 @@ Rectangle {
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
 
-        TextEdit {
+        LyricTextEdit {
             id: stencilEdit
             objectName: "stencilEdit"
             width: Math.max(stencilFlick.width, paintedWidth)
@@ -164,7 +169,9 @@ Rectangle {
             clip: true
             activeFocusOnTab: false
             font.family: "JetBrainsMono Nerd Font"
-            font.pixelSize: 13
+            font.pixelSize: 12
+            lineHeight: 26
+            lineHeightMode: LyricTextEdit.FixedHeight
             color: tk.ink85
             selectionColor: tk.sel
             selectedTextColor: tk.fg
@@ -194,7 +201,7 @@ Rectangle {
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
             text: qsTr("Open a stencil file and press Ctrl+Shift+D to pin it here while you write on the right.")
-            font.pixelSize: 12
+            font.pixelSize: 11
             color: tk.ink45
         }
     }

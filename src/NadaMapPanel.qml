@@ -1,6 +1,7 @@
 // qmllint disable unqualified
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import QtQuick.Effects
 
 Rectangle {
@@ -128,14 +129,28 @@ Rectangle {
     }
 
     function focusAdjacent(index, step) {
-        if (!songMapList)
-            return
-        const target = index + step
-        if (target < 0 || target >= songMapList.count)
+        root.focusIndex(index + step)
+    }
+
+    function focusIndex(target) {
+        if (!songMapList || target < 0 || target >= songMapList.count)
             return
         songMapList.currentIndex = target
         songMapList.positionViewAtIndex(target, ListView.Contain)
         root.focusEntry(target, 4)
+    }
+
+    function focusFirst() {
+        root.focusIndex(root.rightToLeft ? songMapList.count - 1 : 0)
+    }
+
+    function focusLast() {
+        root.focusIndex(root.rightToLeft ? 0 : songMapList.count - 1)
+    }
+
+    function focusLoadButton() {
+        if (loadPlanButton.visible)
+            loadPlanButton.forceActiveFocus()
     }
 
     function entryFocusables() {
@@ -196,7 +211,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: 44
         text: qsTr("SONG MAP")
-        font.pixelSize: 10
+        font.pixelSize: 9
         font.weight: 600
         font.letterSpacing: 1.7
         font.capitalization: Font.AllUppercase
@@ -232,8 +247,9 @@ Rectangle {
             id: loadPlanButton
             objectName: "loadPlanButton"
             text: qsTr("Load plan")
-            font.pixelSize: 12
+            font.pixelSize: 11
             color: loadHover.hovered ? tk.ink100 : tk.ink72
+            Behavior on color { ColorAnimation { duration: tk.hoverMs } }
             height: 24
             verticalAlignment: Text.AlignVCenter
             activeFocusOnTab: true
@@ -268,6 +284,12 @@ Rectangle {
                 } else if (event.key === Qt.Key_Escape) {
                     root.escapeRequested()
                     event.accepted = true
+                } else if (event.key === Qt.Key_Home) {
+                    root.focusFirst()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_End) {
+                    root.focusLast()
+                    event.accepted = true
                 }
             }
         }
@@ -277,8 +299,9 @@ Rectangle {
             objectName: "clearPlanButton"
             visible: root.hasPlan
             text: qsTr("Clear")
-            font.pixelSize: 12
+            font.pixelSize: 11
             color: clearHover.hovered ? tk.ink100 : tk.ink72
+            Behavior on color { ColorAnimation { duration: tk.hoverMs } }
             height: 24
             verticalAlignment: Text.AlignVCenter
             activeFocusOnTab: true
@@ -312,6 +335,12 @@ Rectangle {
                     event.accepted = true
                 } else if (event.key === Qt.Key_Escape) {
                     root.escapeRequested()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Home) {
+                    root.focusFirst()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_End) {
+                    root.focusLast()
                     event.accepted = true
                 }
             }
@@ -425,35 +454,45 @@ Rectangle {
                 width: Math.max(0, parent.width - 32)
                 spacing: 8
 
-                Row {
+                RowLayout {
                     width: parent.width
-                    spacing: 8
+                    spacing: 6
 
                     Label {
                         objectName: "sectionEntryLabel"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.alignment: Qt.AlignVCenter
                         text: entry.entryLabel
                         font.pixelSize: 12
                         font.weight: entry.active ? 500 : 400
                         color: entry.active ? tk.accent : (entry.zero ? tk.ink45 : tk.ink85)
                         verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
                     }
                     Label {
                         objectName: "sectionEntryCounts"
                         visible: !entry.zero
+                        Layout.minimumWidth: implicitWidth
+                        Layout.preferredWidth: implicitWidth
+                        Layout.alignment: Qt.AlignVCenter
                         LayoutMirroring.enabled: false
                         text: qsTr("%1/%2 bars").arg(entry.filledBars).arg(entry.targetBars)
                         font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 10
+                        font.pixelSize: 9
                         color: entry.zero ? tk.ink45 : tk.ink72
                         verticalAlignment: Text.AlignVCenter
                     }
                     Label {
                         objectName: "sectionEntryExcess"
                         visible: entry.excessBars > 0 && entry.targetBars > 0
+                        Layout.minimumWidth: implicitWidth
+                        Layout.preferredWidth: implicitWidth
+                        Layout.alignment: Qt.AlignVCenter
                         LayoutMirroring.enabled: false
                         text: entry.excessBars > 0 ? qsTr("+%1").arg(entry.excessBars) : ""
                         font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 10
+                        font.pixelSize: 9
                         font.weight: 600
                         color: tk.ink100
                         verticalAlignment: Text.AlignVCenter
@@ -461,10 +500,13 @@ Rectangle {
                     Label {
                         objectName: "sectionEntryState"
                         visible: entry.stateText !== ""
+                        Layout.minimumWidth: implicitWidth
+                        Layout.preferredWidth: implicitWidth
+                        Layout.alignment: Qt.AlignVCenter
                         LayoutMirroring.enabled: false
                         text: entry.stateText
                         font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 10
+                        font.pixelSize: 9
                         color: tk.ink45
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -535,11 +577,17 @@ Rectangle {
                 } else if (event.key === Qt.Key_Escape) {
                     root.escapeRequested()
                     event.accepted = true
+                } else if (event.key === Qt.Key_Home) {
+                    root.focusFirst()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_End) {
+                    root.focusLast()
+                    event.accepted = true
                 } else if (event.key === Qt.Key_Left) {
-                    root.focusAdjacent(entry.index, root.rightToLeft ? 1 : -1)
+                    root.focusAdjacent(entry.index, -1)
                     event.accepted = true
                 } else if (event.key === Qt.Key_Right) {
-                    root.focusAdjacent(entry.index, root.rightToLeft ? -1 : 1)
+                    root.focusAdjacent(entry.index, 1)
                     event.accepted = true
                 }
             }

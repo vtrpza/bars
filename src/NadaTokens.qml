@@ -41,4 +41,13 @@ QtObject {
     readonly property int panelRadius: Math.min(10, Math.max(4, theme.radius))
     readonly property int chipRadius: Math.min(4, Math.max(2, theme.radius))
     readonly property int fieldRadius: Math.min(6, Math.max(3, theme.radius))
+
+    // Motion tokens (spec §1.3): the only timings the Nada chrome animates with.
+    readonly property int panelInMs: 120
+    readonly property int panelOutMs: 90
+    readonly property int panelShift: 4
+    readonly property int hoverMs: 90
+    readonly property int savedHoldMs: 1700
+    readonly property int savedFadeMs: 250
+    readonly property int tapPulseMs: 60
 }

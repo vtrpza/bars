@@ -160,8 +160,6 @@ private:
     void rebuildMetricsAndFamilies();
     void refreshActiveLineTelemetry();
     void rebuildSongMap();
-    void scheduleLineHeight();
-    void applyLineHeight();
     bool replacePlan(const StructurePlan::Plan &plan, const QString &planPath);
     void updateDirtyState();
     void setError(const QString &msg);
@@ -199,8 +197,6 @@ private:
     QVector<qint64> m_tapIntervals;
 
     int m_fontSize = 19;
-    bool m_lineHeightPending = false;
-    bool m_applyingLineHeight = false;
     QTimer m_analyzeDebounce;
 
     Phonetics::DocumentAnalysis m_analysis;

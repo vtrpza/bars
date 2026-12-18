@@ -148,9 +148,16 @@ Rectangle {
             root.forceActiveFocus()
     })
 
-    Keys.onEscapePressed: function(event) {
-        root.escapeRequested()
-        event.accepted = true
+    Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+            const back = event.key === Qt.Key_Backtab
+                         || (event.modifiers & Qt.ShiftModifier) !== 0
+            root.cycleFocus(back ? -1 : 1)
+            event.accepted = true
+        } else if (event.key === Qt.Key_Escape) {
+            root.escapeRequested()
+            event.accepted = true
+        }
     }
 
     Rectangle {
@@ -208,7 +215,7 @@ Rectangle {
                     Label {
                         Layout.alignment: Qt.AlignVCenter
                         text: qsTr("Inspector")
-                        font.pixelSize: 10
+                        font.pixelSize: 9
                         font.weight: 600
                         font.letterSpacing: 1.7
                         font.capitalization: Font.AllUppercase
@@ -243,6 +250,7 @@ Rectangle {
                             text: "×"
                             font.pixelSize: 14
                             color: closeHover.hovered ? tk.ink100 : tk.ink45
+                            Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                         }
                         Rectangle {
                             anchors.fill: parent
@@ -284,7 +292,7 @@ Rectangle {
 
                     Label {
                         text: qsTr("ACTIVE BAR")
-                        font.pixelSize: 10
+                        font.pixelSize: 9
                         font.weight: 600
                         font.letterSpacing: 1.7
                         font.capitalization: Font.AllUppercase
@@ -379,14 +387,14 @@ Rectangle {
                         Label {
                             text: qsTr("Sparse")
                             font.family: "JetBrainsMono Nerd Font"
-                            font.pixelSize: 10
+                            font.pixelSize: 9
                             color: tk.ink45
                         }
                         Item { Layout.fillWidth: true }
                         Label {
                             text: qsTr("Over bar")
                             font.family: "JetBrainsMono Nerd Font"
-                            font.pixelSize: 10
+                            font.pixelSize: 9
                             color: tk.ink45
                         }
                     }
@@ -465,7 +473,7 @@ Rectangle {
 
                     Label {
                         text: qsTr("RHYME FAMILIES")
-                        font.pixelSize: 10
+                        font.pixelSize: 9
                         font.weight: 600
                         font.letterSpacing: 1.7
                         font.capitalization: Font.AllUppercase
@@ -477,7 +485,7 @@ Rectangle {
                         Layout.topMargin: 12
                         visible: !root.families || root.families.length === 0
                         text: qsTr("Type two lines with matching vowels to light up families here.")
-                        font.pixelSize: 12
+                        font.pixelSize: 11
                         color: tk.ink45
                         wrapMode: Text.Wrap
                     }
@@ -539,7 +547,7 @@ Rectangle {
                                     Label {
                                         text: "[" + root.familyKey(modelData) + "]"
                                         font.family: "JetBrainsMono Nerd Font"
-                                        font.pixelSize: 12
+                                        font.pixelSize: 11
                                         font.weight: activeFamily ? 600 : 400
                                         color: activeFamily ? tk.ink100 : tk.ink85
                                         elide: Text.ElideRight
@@ -559,7 +567,7 @@ Rectangle {
                                 Label {
                                     Layout.fillWidth: true
                                     text: root.familyWords(modelData)
-                                    font.pixelSize: 12
+                                    font.pixelSize: 11
                                     color: activeFamily ? tk.ink72 : tk.ink45
                                     wrapMode: Text.Wrap
                                     lineHeight: 1.6
@@ -587,7 +595,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: qsTr("PHONETIC BANK")
                               + (root.activeFamily !== "" ? " · [" + root.activeFamily + "]" : "")
-                        font.pixelSize: 10
+                        font.pixelSize: 9
                         font.weight: 600
                         font.letterSpacing: 1.7
                         font.capitalization: Font.AllUppercase
@@ -615,6 +623,7 @@ Rectangle {
                                 implicitHeight: chipLabel.implicitHeight + 8
                                 radius: 4
                                 color: chipMouse.containsMouse ? tk.ink06 : tk.bg
+                                Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                                 border.width: 1
                                 border.color: chip.activeFocus ? tk.accent : tk.ink14
                                 activeFocusOnTab: true
@@ -625,7 +634,7 @@ Rectangle {
                                     id: chipLabel
                                     anchors.centerIn: parent
                                     text: chip.word
-                                    font.pixelSize: 12
+                                    font.pixelSize: 11
                                     color: tk.ink85
                                 }
                                 MouseArea {

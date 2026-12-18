@@ -56,8 +56,10 @@ schema is [`share/structure-plan.schema.json`](share/structure-plan.schema.json)
   normally.
 - **Explicit load / clear:** press `Ctrl+P` (or use the load action in the song
   map) to pick any `.bars.json`; the chosen plan replaces the sidecar plan for
-  the current document. Clearing the plan from the map hides the map and bottom
-  line progress without touching the lyrics or deleting the plan file. Opening
+  the current document. Clearing the plan from the map keeps the map open in its
+  empty state (until `Esc` or `Ctrl+M`) and removes the hairline, section name
+  and bar count from the bottom line without touching the lyrics or deleting
+  the plan file. Opening
   another lyrics file or creating a new document re-resolves the plan from the
   new document.
 - **Validation CLI:** the same parser validates plans headlessly, without a

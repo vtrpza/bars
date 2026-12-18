@@ -19,6 +19,7 @@
 
 #include "backend.h"
 #include "gutteritem.h"
+#include "lyrictextedit.h"
 #include "structureplan.h"
 #include "theme.h"
 #include "translator.h"
@@ -138,6 +139,7 @@ int main(int argc, char *argv[]) {
     app.setApplicationName("bars");
     app.setApplicationVersion("0.1.0");
     qmlRegisterType<GutterItem>("Bars", 1, 0, "GutterItem");
+    registerLyricTextEditType();
 
     // Matches the window to bars.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon.

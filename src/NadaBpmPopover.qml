@@ -115,6 +115,7 @@ Rectangle {
                     text: "−"
                     font.pixelSize: 13
                     color: minusHover.hovered ? tk.ink100 : tk.ink72
+                    Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                 }
                 Rectangle {
                     anchors.fill: parent
@@ -164,6 +165,7 @@ Rectangle {
                     text: "+"
                     font.pixelSize: 13
                     color: plusHover.hovered ? tk.ink100 : tk.ink72
+                    Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                 }
                 Rectangle {
                     anchors.fill: parent
@@ -216,8 +218,9 @@ Rectangle {
                     id: pulseLabel
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Pulse")
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                     color: root.pulseRunning ? tk.ink85 : tk.ink45
+                    Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                 }
                 Rectangle {
                     anchors.left: pulseLabel.left
@@ -299,8 +302,9 @@ Rectangle {
                     id: tapLabel
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Tap")
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                     color: tapHover.hovered ? tk.ink100 : tk.ink72
+                    Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                 }
                 Rectangle {
                     anchors.fill: parent
@@ -311,15 +315,28 @@ Rectangle {
                     radius: tk.chipRadius
                     visible: tapTempoButton.activeFocus
                 }
+                PropertyAnimation {
+                    id: tapPulseAnim
+                    target: tapLabel
+                    property: "opacity"
+                    from: 0.35
+                    to: 1.0
+                    duration: tk.tapPulseMs
+                    easing.type: Easing.OutCubic
+                }
+                function triggerTap() {
+                    tapPulseAnim.restart()
+                    root.tapRequested()
+                }
                 HoverHandler { id: tapHover }
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.tapRequested()
+                    onClicked: tapTempoButton.triggerTap()
                 }
-                Keys.onReturnPressed: function(event) { root.tapRequested(); event.accepted = true }
-                Keys.onEnterPressed: function(event) { root.tapRequested(); event.accepted = true }
-                Keys.onSpacePressed: function(event) { root.tapRequested(); event.accepted = true }
+                Keys.onReturnPressed: function(event) { tapTempoButton.triggerTap(); event.accepted = true }
+                Keys.onEnterPressed: function(event) { tapTempoButton.triggerTap(); event.accepted = true }
+                Keys.onSpacePressed: function(event) { tapTempoButton.triggerTap(); event.accepted = true }
             }
 
             Label {
@@ -346,11 +363,13 @@ Rectangle {
             spacing: 6
 
             Label {
+                objectName: "bpmHighlightLabel"
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Highlight")
-                font.pixelSize: 10
+                font.pixelSize: 9
                 font.weight: 600
                 font.letterSpacing: 1.7
+                font.capitalization: Font.AllUppercase
                 color: tk.ink72
                 verticalAlignment: Text.AlignVCenter
             }
@@ -381,8 +400,9 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width
                 text: highlightModeButton.text
-                font.pixelSize: 12
+                font.pixelSize: 11
                 color: modeHover.hovered ? tk.ink100 : tk.ink85
+                Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                 elide: Text.ElideRight
             }
             Rectangle {

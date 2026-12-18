@@ -7,6 +7,7 @@ import Bars 1.0
 
 ApplicationWindow {
     id: win
+    objectName: "win"
     width: 1240
     height: 780
     minimumWidth: 760
@@ -40,13 +41,18 @@ ApplicationWindow {
     readonly property real columnWidth: Math.max(0, editorFlick.width - rightAir)
 
     property bool wordWrap: false
-    property bool syncingEditor: false
+    // Start guarded until Component.onCompleted finishes the initial document sync.
+    property bool syncingEditor: true
     property bool syncingStencil: false
     property string pendingAction: ""
     property bool savedFlash: false
     property string activeOverlay: ""
+    property string fadingOverlay: ""
     property bool helpOpen: false
+    property bool fadingHelp: false
     property bool dialogOpen: false
+    property bool fadingDialog: false
+    readonly property bool modalOpen: win.dialogOpen || win.helpOpen
 
     function labelForDensity(level) {
         const lang = translator.language
@@ -157,18 +163,36 @@ ApplicationWindow {
     }
 
     function returnFocusToEditor() {
-        if (editor)
-            editor.forceActiveFocus()
+        if (!editor)
+            return
+        const overlayAtCall = win.activeOverlay
+        editor.forceActiveFocus()
+        // Disabling a fading panel can clear focus later in the same event;
+        // restore it once that polish has settled if the surface did not change.
+        Qt.callLater(function() {
+            if (editor && !win.modalOpen && win.activeOverlay === overlayAtCall)
+                editor.forceActiveFocus()
+        })
     }
 
     function setOverlay(name) {
+        if (win.modalOpen)
+            return
         if (win.activeOverlay === name)
             return
+        const previous = win.activeOverlay
         if (win.activeOverlay === "inspector" && backend.inspectorOpen)
             backend.toggleInspector()
         if (win.activeOverlay === "stencil" && backend.splitStencil)
             backend.toggleSplitStencil()
         win.activeOverlay = name
+        if (previous !== "" && previous !== name) {
+            win.fadingOverlay = previous
+            overlayFadeTimer.restart()
+        } else if (previous === "" && name !== "") {
+            win.fadingOverlay = ""
+            overlayFadeTimer.stop()
+        }
         if (name === "inspector") {
             if (!backend.inspectorOpen)
                 backend.toggleInspector()
@@ -176,8 +200,11 @@ ApplicationWindow {
             if (!backend.splitStencil)
                 backend.toggleSplitStencil()
         }
-        if (name !== "" && win.helpOpen)
+        if (name !== "" && win.helpOpen) {
+            win.fadingHelp = true
+            helpFadeTimer.restart()
             win.helpOpen = false
+        }
     }
 
     function closeOverlayToEditor() {
@@ -186,6 +213,8 @@ ApplicationWindow {
     }
 
     function toggleMap() {
+        if (win.modalOpen)
+            return
         if (win.activeOverlay === "map") {
             win.closeOverlayToEditor()
             return
@@ -201,6 +230,8 @@ ApplicationWindow {
     }
 
     function toggleInspector() {
+        if (win.modalOpen)
+            return
         if (win.activeOverlay === "inspector") {
             win.closeOverlayToEditor()
             return
@@ -213,6 +244,8 @@ ApplicationWindow {
     }
 
     function toggleStencil() {
+        if (win.modalOpen)
+            return
         if (win.activeOverlay === "stencil") {
             win.closeOverlayToEditor()
             return
@@ -222,6 +255,8 @@ ApplicationWindow {
     }
 
     function toggleTransport() {
+        if (win.modalOpen)
+            return
         if (win.activeOverlay === "transport") {
             win.closeOverlayToEditor()
             return
@@ -231,6 +266,8 @@ ApplicationWindow {
     }
 
     function toggleBpm() {
+        if (win.modalOpen)
+            return
         if (win.activeOverlay === "bpm") {
             win.closeOverlayToEditor()
             return
@@ -242,21 +279,33 @@ ApplicationWindow {
         if (win.dialogOpen)
             return
         if (win.helpOpen) {
-            win.helpOpen = false
-            win.returnFocusToEditor()
+            win.closeHelp()
             return
         }
         win.setOverlay("")
+        win.fadingHelp = false
+        helpFadeTimer.stop()
         win.helpOpen = true
+        Qt.callLater(function() {
+            if (win.helpOpen)
+                helpOverlay.forceActiveFocus()
+        })
     }
 
     function handleEscape() {
+        if (win.dialogOpen) {
+            win.cancelDiscard()
+            return true
+        }
         if (win.helpOpen) {
-            win.helpOpen = false
-            win.returnFocusToEditor()
+            win.closeHelp()
             return true
         }
         if (win.activeOverlay !== "") {
+            if (win.activeOverlay === "bpm") {
+                win.closeOverlayToEditor()
+                return true
+            }
             win.closeOverlayToEditor()
             return true
         }
@@ -270,12 +319,20 @@ ApplicationWindow {
     }
 
     function closeHelp() {
+        if (win.helpOpen) {
+            win.fadingHelp = true
+            helpFadeTimer.restart()
+        }
         win.helpOpen = false
         win.returnFocusToEditor()
     }
 
     function cancelDiscard() {
         win.pendingAction = ""
+        if (win.dialogOpen) {
+            win.fadingDialog = true
+            dialogFadeTimer.restart()
+        }
         win.dialogOpen = false
         win.returnFocusToEditor()
     }
@@ -283,6 +340,10 @@ ApplicationWindow {
     function discardPending() {
         const act = win.pendingAction
         win.pendingAction = ""
+        if (win.dialogOpen) {
+            win.fadingDialog = true
+            dialogFadeTimer.restart()
+        }
         win.dialogOpen = false
         win.runPendingAction(act)
         win.returnFocusToEditor()
@@ -291,6 +352,10 @@ ApplicationWindow {
     function acceptDiscard() {
         const act = win.pendingAction
         win.pendingAction = ""
+        if (win.dialogOpen) {
+            win.fadingDialog = true
+            dialogFadeTimer.restart()
+        }
         win.dialogOpen = false
         if (backend.save())
             win.runPendingAction(act)
@@ -304,8 +369,18 @@ ApplicationWindow {
         }
         win.pendingAction = actionName
         win.setOverlay("")
+        if (win.helpOpen) {
+            win.fadingHelp = true
+            helpFadeTimer.restart()
+        }
         win.helpOpen = false
+        win.fadingDialog = false
+        dialogFadeTimer.stop()
         win.dialogOpen = true
+        Qt.callLater(function() {
+            if (win.dialogOpen)
+                discardDialog.ensureHitFocus()
+        })
     }
 
     function runPendingAction(actionName) {
@@ -342,6 +417,9 @@ ApplicationWindow {
         editorFlick.contentY = 0
         win.syncingEditor = false
         backend.updateCursorPosition(0)
+        // The document text was replaced under the syncing guard; schedule
+        // the live analysis pass for the freshly loaded text.
+        backend.onDocumentEdited()
         gutter.update()
     }
 
@@ -391,36 +469,54 @@ ApplicationWindow {
 
     Timer {
         id: savedTimer
-        interval: 1950
+        interval: tk.savedHoldMs
         onTriggered: win.savedFlash = false
     }
 
+    Timer {
+        id: overlayFadeTimer
+        interval: tk.panelOutMs
+        onTriggered: win.fadingOverlay = ""
+    }
+
+    Timer {
+        id: helpFadeTimer
+        interval: tk.panelOutMs
+        onTriggered: win.fadingHelp = false
+    }
+
+    Timer {
+        id: dialogFadeTimer
+        interval: tk.panelOutMs
+        onTriggered: win.fadingDialog = false
+    }
+
     // Keyboard-first shortcuts designed for an editor (no bare letter keys stolen).
-    Shortcut { sequence: "F1"; onActivated: win.toggleHelp() }
-    Shortcut { sequence: "Ctrl+?"; onActivated: win.toggleHelp() }
-    Shortcut { sequence: "Ctrl+O"; onActivated: win.guardDirty("open") }
-    Shortcut { sequence: "Ctrl+P"; onActivated: backend.requestLoadPlan() }
-    Shortcut { sequence: "Ctrl+M"; onActivated: win.toggleMap() }
-    Shortcut { sequence: "Ctrl+S"; onActivated: backend.save() }
-    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: backend.requestSaveAs() }
-    Shortcut { sequence: "Ctrl+N"; onActivated: win.guardDirty("new") }
-    Shortcut { sequence: "Ctrl+Q"; onActivated: win.guardDirty("quit") }
-    Shortcut { sequence: "Ctrl+H"; onActivated: backend.cycleHighlightMode() }
-    Shortcut { sequence: "Ctrl+D"; onActivated: win.toggleStencil() }
-    Shortcut { sequence: "Ctrl+Shift+D"; onActivated: win.guardDirty("trace") }
-    Shortcut { sequence: "Ctrl+R"; onActivated: win.toggleInspector() }
-    Shortcut { sequence: "Ctrl+Space"; onActivated: backend.toggleMetronome() }
-    Shortcut { sequence: "Ctrl+B"; onActivated: win.toggleBpm() }
-    Shortcut { sequence: "Ctrl+L"; onActivated: win.toggleTransport() }
-    Shortcut { sequence: "Ctrl+Shift+Space"; onActivated: win.togglePlayback() }
-    Shortcut { sequence: "Ctrl+T"; onActivated: backend.tapTempo() }
-    Shortcut { sequence: "Ctrl+Up"; onActivated: backend.adjustBpm(1) }
-    Shortcut { sequence: "Ctrl+Down"; onActivated: backend.adjustBpm(-1) }
-    Shortcut { sequence: "Ctrl+="; onActivated: backend.zoomIn() }
-    Shortcut { sequence: "Ctrl++"; onActivated: backend.zoomIn() }
-    Shortcut { sequence: "Ctrl+-"; onActivated: backend.zoomOut() }
-    Shortcut { sequence: "Ctrl+0"; onActivated: backend.resetZoom() }
-    Shortcut { sequence: "Alt+Z"; onActivated: win.wordWrap = !win.wordWrap }
+    Shortcut { sequence: "F1"; enabled: !win.modalOpen; onActivated: win.toggleHelp() }
+    Shortcut { sequence: "Ctrl+?"; enabled: !win.modalOpen; onActivated: win.toggleHelp() }
+    Shortcut { sequence: "Ctrl+O"; enabled: !win.modalOpen; onActivated: win.guardDirty("open") }
+    Shortcut { sequence: "Ctrl+P"; enabled: !win.modalOpen; onActivated: backend.requestLoadPlan() }
+    Shortcut { sequence: "Ctrl+M"; enabled: !win.modalOpen; onActivated: win.toggleMap() }
+    Shortcut { sequence: "Ctrl+S"; enabled: !win.modalOpen; onActivated: backend.save() }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: !win.modalOpen; onActivated: backend.requestSaveAs() }
+    Shortcut { sequence: "Ctrl+N"; enabled: !win.modalOpen; onActivated: win.guardDirty("new") }
+    Shortcut { sequence: "Ctrl+Q"; enabled: !win.modalOpen; onActivated: win.guardDirty("quit") }
+    Shortcut { sequence: "Ctrl+H"; enabled: !win.modalOpen; onActivated: backend.cycleHighlightMode() }
+    Shortcut { sequence: "Ctrl+D"; enabled: !win.modalOpen; onActivated: win.toggleStencil() }
+    Shortcut { sequence: "Ctrl+Shift+D"; enabled: !win.modalOpen; onActivated: win.guardDirty("trace") }
+    Shortcut { sequence: "Ctrl+R"; enabled: !win.modalOpen; onActivated: win.toggleInspector() }
+    Shortcut { sequence: "Ctrl+Space"; enabled: !win.modalOpen; onActivated: backend.toggleMetronome() }
+    Shortcut { sequence: "Ctrl+B"; enabled: !win.modalOpen; onActivated: win.toggleBpm() }
+    Shortcut { sequence: "Ctrl+L"; enabled: !win.modalOpen; onActivated: win.toggleTransport() }
+    Shortcut { sequence: "Ctrl+Shift+Space"; enabled: !win.modalOpen; onActivated: win.togglePlayback() }
+    Shortcut { sequence: "Ctrl+T"; enabled: !win.modalOpen; onActivated: backend.tapTempo() }
+    Shortcut { sequence: "Ctrl+Up"; enabled: !win.modalOpen; onActivated: backend.adjustBpm(1) }
+    Shortcut { sequence: "Ctrl+Down"; enabled: !win.modalOpen; onActivated: backend.adjustBpm(-1) }
+    Shortcut { sequence: "Ctrl+="; enabled: !win.modalOpen; onActivated: backend.zoomIn() }
+    Shortcut { sequence: "Ctrl++"; enabled: !win.modalOpen; onActivated: backend.zoomIn() }
+    Shortcut { sequence: "Ctrl+-"; enabled: !win.modalOpen; onActivated: backend.zoomOut() }
+    Shortcut { sequence: "Ctrl+0"; enabled: !win.modalOpen; onActivated: backend.resetZoom() }
+    Shortcut { sequence: "Alt+Z"; enabled: !win.modalOpen; onActivated: win.wordWrap = !win.wordWrap }
 
     Item {
         id: rootItem
@@ -487,7 +583,7 @@ ApplicationWindow {
                             contentY = rect.y + rect.height - height + 32
                     }
 
-                    TextEdit {
+                    LyricTextEdit {
                         id: editor
                         objectName: "editor"
                         x: win.rightToLeft ? Math.max(0, editorFlick.width - width) : 0
@@ -500,6 +596,8 @@ ApplicationWindow {
                         persistentSelection: true
                         wrapMode: win.wordWrap ? TextEdit.Wrap : TextEdit.NoWrap
                         font.pixelSize: backend.fontSize
+                        lineHeight: win.lyricLineHeight
+                        lineHeightMode: LyricTextEdit.FixedHeight
                         color: tk.ink100
                         selectionColor: tk.sel
                         selectedTextColor: tk.fg
@@ -516,8 +614,9 @@ ApplicationWindow {
                         onCursorPositionChanged: backend.updateCursorPosition(cursorPosition)
                         onCursorRectangleChanged: editorFlick.ensureCursorVisible(cursorRectangle)
                         onActiveFocusChanged: {
-                            if (activeFocus && (win.activeOverlay === "map" || win.activeOverlay === "bpm"))
-                                win.setOverlay("")
+                            if (activeFocus && !win.modalOpen
+                                    && (win.activeOverlay === "map" || win.activeOverlay === "bpm"))
+                                win.closeOverlayToEditor()
                         }
                         Keys.onEscapePressed: function(event) {
                             if (win.handleEscape())
@@ -555,7 +654,24 @@ ApplicationWindow {
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                visible: win.activeOverlay === "map"
+                visible: win.activeOverlay === "map" || win.fadingOverlay === "map"
+                enabled: win.activeOverlay === "map" || win.fadingOverlay !== "map"
+                opacity: win.activeOverlay === "map" ? 1 : 0
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: win.activeOverlay === "map" ? tk.panelInMs : tk.panelOutMs
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                transform: Translate {
+                    y: win.activeOverlay === "map" ? 0 : -tk.panelShift
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: win.activeOverlay === "map" ? tk.panelInMs : tk.panelOutMs
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
                 model: backend.songMap
                 activeIndex: backend.activeSectionIndex
                 planTitle: backend.planTitle
@@ -567,15 +683,38 @@ ApplicationWindow {
                     win.activateSection(planIndex)
                 }
                 onLoadRequested: backend.requestLoadPlan()
-                onClearRequested: backend.clearPlan()
-                onEscapeRequested: win.closeOverlayToEditor()
+                onClearRequested: {
+                    backend.clearPlan()
+                    Qt.callLater(function() {
+                        if (win.activeOverlay === "map")
+                            mapPanel.focusLoadButton()
+                    })
+                }
+                onEscapeRequested: win.handleEscape()
             }
 
             NadaInspector {
                 id: inspectorPane
                 anchors.top: parent.top
                 anchors.right: parent.right
-                visible: win.activeOverlay === "inspector"
+                visible: win.activeOverlay === "inspector" || win.fadingOverlay === "inspector"
+                enabled: win.activeOverlay === "inspector" || win.fadingOverlay !== "inspector"
+                opacity: win.activeOverlay === "inspector" ? 1 : 0
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: win.activeOverlay === "inspector" ? tk.panelInMs : tk.panelOutMs
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                transform: Translate {
+                    y: win.activeOverlay === "inspector" ? 0 : -tk.panelShift
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: win.activeOverlay === "inspector" ? tk.panelInMs : tk.panelOutMs
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
                 syllables: (backend.activeLineStats.syllables || 0)
                 density: (backend.activeLineStats.density || 0)
                 densityLabel: win.labelForDensity(backend.activeLineStats.density || 0)
@@ -589,7 +728,7 @@ ApplicationWindow {
                 activeFamily: backend.activeRhymeFamily
 
                 onWordChosen: function(word) { win.insertWord(word) }
-                onEscapeRequested: win.closeOverlayToEditor()
+                onEscapeRequested: win.handleEscape()
             }
 
             NadaTransportPanel {
@@ -598,25 +737,59 @@ ApplicationWindow {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 30
-                visible: win.activeOverlay === "transport"
+                visible: win.activeOverlay === "transport" || win.fadingOverlay === "transport"
+                enabled: win.activeOverlay === "transport" || win.fadingOverlay !== "transport"
+                opacity: win.activeOverlay === "transport" ? 1 : 0
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: win.activeOverlay === "transport" ? tk.panelInMs : tk.panelOutMs
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                transform: Translate {
+                    y: win.activeOverlay === "transport" ? 0 : tk.panelShift
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: win.activeOverlay === "transport" ? tk.panelInMs : tk.panelOutMs
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
                 ytPlayer: win.player
                 rightToLeft: win.rightToLeft
                 compact: win.width < 980
 
-                onEscapeRequested: win.closeOverlayToEditor()
+                onEscapeRequested: win.handleEscape()
             }
 
             NadaStencilPane {
                 id: stencilPane
                 anchors.top: parent.top
                 anchors.left: parent.left
-                visible: win.activeOverlay === "stencil"
+                visible: win.activeOverlay === "stencil" || win.fadingOverlay === "stencil"
+                enabled: win.activeOverlay === "stencil" || win.fadingOverlay !== "stencil"
+                opacity: win.activeOverlay === "stencil" ? 1 : 0
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: win.activeOverlay === "stencil" ? tk.panelInMs : tk.panelOutMs
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                transform: Translate {
+                    y: win.activeOverlay === "stencil" ? 0 : -tk.panelShift
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: win.activeOverlay === "stencil" ? tk.panelInMs : tk.panelOutMs
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
                 stencilTitle: backend.stencilTitle
                 hasStencil: backend.hasStencil
                 rightToLeft: win.rightToLeft
                 Accessible.name: qsTr("Stencil")
 
-                onEscapeRequested: win.closeOverlayToEditor()
+                onEscapeRequested: win.handleEscape()
             }
         }
 
@@ -678,7 +851,24 @@ ApplicationWindow {
 
         NadaBpmPopover {
             id: bpmPopover
-            visible: win.activeOverlay === "bpm"
+            visible: win.activeOverlay === "bpm" || win.fadingOverlay === "bpm"
+            enabled: win.activeOverlay === "bpm" || win.fadingOverlay !== "bpm"
+            opacity: win.activeOverlay === "bpm" ? 1 : 0
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: win.activeOverlay === "bpm" ? tk.panelInMs : tk.panelOutMs
+                    easing.type: Easing.OutCubic
+                }
+            }
+            transform: Translate {
+                y: win.activeOverlay === "bpm" ? 0 : tk.panelShift
+                Behavior on y {
+                    NumberAnimation {
+                        duration: win.activeOverlay === "bpm" ? tk.panelInMs : tk.panelOutMs
+                        easing.type: Easing.OutCubic
+                    }
+                }
+            }
             bpm: backend.bpm
             pulseRunning: backend.metronomeRunning
             currentBeat: backend.currentBeat
@@ -690,21 +880,81 @@ ApplicationWindow {
             onPulseToggled: backend.toggleMetronome()
             onTapRequested: backend.tapTempo()
             onModeCycled: backend.cycleHighlightMode()
-            onEscapeRequested: win.closeOverlayToEditor()
+            onEscapeRequested: win.handleEscape()
+        }
+
+        // Modal scrim: blocks pointer input behind help/dialog and keeps focus
+        // on the modal panel without ever focusing the editor behind it.
+        Rectangle {
+            id: modalScrim
+            objectName: "modalScrim"
+            anchors.fill: parent
+            z: 50
+            color: "transparent"
+            visible: win.helpOpen || win.dialogOpen
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                hoverEnabled: true
+                onPressed: function(mouse) {
+                    if (win.helpOpen)
+                        helpOverlay.forceActiveFocus()
+                    else if (win.dialogOpen)
+                        discardDialog.ensureHitFocus()
+                    mouse.accepted = true
+                }
+                onClicked: function(mouse) { mouse.accepted = true }
+                onWheel: function(wheel) { wheel.accepted = true }
+            }
         }
 
         NadaHelpOverlay {
             id: helpOverlay
             anchors.centerIn: parent
-            visible: win.helpOpen
+            visible: win.helpOpen || win.fadingHelp
+            enabled: win.helpOpen || !win.fadingHelp
+            opacity: win.helpOpen ? 1 : 0
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: win.helpOpen ? tk.panelInMs : tk.panelOutMs
+                    easing.type: Easing.OutCubic
+                }
+            }
+            transform: Translate {
+                y: win.helpOpen ? 0 : tk.panelShift
+                Behavior on y {
+                    NumberAnimation {
+                        duration: win.helpOpen ? tk.panelInMs : tk.panelOutMs
+                        easing.type: Easing.OutCubic
+                    }
+                }
+            }
             Accessible.name: qsTr("Keyboard shortcuts")
-            onEscapeRequested: win.closeHelp()
+            onEscapeRequested: win.handleEscape()
         }
 
         NadaConfirmDialog {
             id: discardDialog
             anchors.centerIn: parent
-            visible: win.dialogOpen
+            visible: win.dialogOpen || win.fadingDialog
+            enabled: win.dialogOpen || !win.fadingDialog
+            opacity: win.dialogOpen ? 1 : 0
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: win.dialogOpen ? tk.panelInMs : tk.panelOutMs
+                    easing.type: Easing.OutCubic
+                }
+            }
+            transform: Translate {
+                y: win.dialogOpen ? 0 : tk.panelShift
+                Behavior on y {
+                    NumberAnimation {
+                        duration: win.dialogOpen ? tk.panelInMs : tk.panelOutMs
+                        easing.type: Easing.OutCubic
+                    }
+                }
+            }
             message: win.syncSavedPrompt()
 
             onAccepted: win.acceptDiscard()

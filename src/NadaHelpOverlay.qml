@@ -154,7 +154,7 @@ Rectangle {
             Label {
                 Layout.alignment: Qt.AlignVCenter
                 text: qsTr("Shortcuts")
-                font.pixelSize: 10
+                font.pixelSize: 9
                 font.weight: 600
                 font.letterSpacing: 1.7
                 font.capitalization: Font.AllUppercase
@@ -188,6 +188,7 @@ Rectangle {
                     text: "×"
                     font.pixelSize: 14
                     color: helpCloseHover.hovered ? tk.ink100 : tk.ink45
+                    Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                 }
                 Rectangle {
                     anchors.fill: parent
@@ -261,7 +262,7 @@ Rectangle {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: leftRow.isGroup ? (leftRow.modelData.group || "") : ""
-                                    font.pixelSize: 10
+                                    font.pixelSize: 9
                                     font.weight: 600
                                     font.letterSpacing: 1.7
                                     font.capitalization: Font.AllUppercase
@@ -292,7 +293,7 @@ Rectangle {
                                         Layout.minimumWidth: 0
                                         Layout.alignment: Qt.AlignVCenter
                                         text: leftRow.isGroup ? "" : (leftRow.modelData.action || "")
-                                        font.pixelSize: 12
+                                        font.pixelSize: 11
                                         color: tk.ink72
                                         wrapMode: Text.Wrap
                                         lineHeight: 1.35
@@ -326,7 +327,7 @@ Rectangle {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: rightRow.isGroup ? (rightRow.modelData.group || "") : ""
-                                    font.pixelSize: 10
+                                    font.pixelSize: 9
                                     font.weight: 600
                                     font.letterSpacing: 1.7
                                     font.capitalization: Font.AllUppercase
@@ -357,7 +358,7 @@ Rectangle {
                                         Layout.minimumWidth: 0
                                         Layout.alignment: Qt.AlignVCenter
                                         text: rightRow.isGroup ? "" : (rightRow.modelData.action || "")
-                                        font.pixelSize: 12
+                                        font.pixelSize: 11
                                         color: tk.ink72
                                         wrapMode: Text.Wrap
                                         lineHeight: 1.35

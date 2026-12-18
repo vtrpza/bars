@@ -4,17 +4,15 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QFontMetricsF>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTextBlock>
-#include <QTextBlockFormat>
-#include <QTextCursor>
 #include <algorithm>
 #include <cmath>
 
 #include "filepicker.h"
+#include "lyrictextedit.h"
 #include "portalfilepicker.h"
 #include "raphighlighter.h"
 #include "theme.h"
@@ -60,6 +58,7 @@ Backend::Backend(Theme *theme, FilePicker *picker, QObject *parent)
       m_theme(theme),
       m_picker(picker ? picker : new PortalFilePicker(this)) {
     m_player = new YtPlayer(this);
+    registerLyricTextEditType();
     m_analyzeDebounce.setSingleShot(true);
     m_analyzeDebounce.setInterval(45);
     connect(&m_analyzeDebounce, &QTimer::timeout, this, &Backend::runAnalysis);
@@ -134,11 +133,6 @@ void Backend::attachDocument(QQuickTextDocument *quickDoc) {
         m_highlighter = new RapHighlighter(m_doc, m_theme);
         m_highlighter->setMode(static_cast<RapHighlighter::Mode>(m_highlightMode));
         m_highlighter->setCursorPosition(m_cursorLine, m_cursorColumn);
-        connect(m_doc, &QTextDocument::contentsChanged, this, [this] {
-            if (!m_applyingLineHeight)
-                scheduleLineHeight();
-        });
-        scheduleLineHeight();
         runAnalysis();
     }
 }
@@ -307,48 +301,6 @@ bool Backend::replacePlan(const StructurePlan::Plan &plan, const QString &planPa
     if (changed)
         emit planChanged();
     return changed;
-}
-
-void Backend::scheduleLineHeight() {
-    if (m_lineHeightPending)
-        return;
-    m_lineHeightPending = true;
-    QTimer::singleShot(0, this, [this] {
-        m_lineHeightPending = false;
-        applyLineHeight();
-    });
-}
-
-void Backend::applyLineHeight() {
-    if (!m_doc || m_applyingLineHeight)
-        return;
-    const qreal target = std::max(1.0, static_cast<qreal>(qRound(m_fontSize * 34.0 / 19.0)));
-    const QFontMetricsF metrics(m_doc->defaultFont());
-    const qreal fallback = std::max(1.0, std::ceil(metrics.height()));
-    m_applyingLineHeight = true;
-    QTextCursor cursor(m_doc);
-    bool started = false;
-    for (QTextBlock block = m_doc->begin(); block.isValid();) {
-        QTextBlock next = block.next();
-        QTextBlockFormat format = block.blockFormat();
-        qreal contentHeight = m_doc->documentLayout()->blockBoundingRect(block).height();
-        if (contentHeight <= 0.5)
-            contentHeight = fallback;
-        const qreal margin = std::max(0.0, target - contentHeight);
-        if (qAbs(format.bottomMargin() - margin) > 0.25) {
-            if (!started) {
-                cursor.beginEditBlock();
-                started = true;
-            }
-            format.setBottomMargin(margin);
-            cursor.setPosition(block.position());
-            cursor.setBlockFormat(format);
-        }
-        block = next;
-    }
-    if (started)
-        cursor.endEditBlock();
-    m_applyingLineHeight = false;
 }
 
 void Backend::rebuildSongMap() {
@@ -627,7 +579,6 @@ void Backend::zoomIn() {
     if (m_fontSize < 32) {
         ++m_fontSize;
         emit fontSizeChanged();
-        scheduleLineHeight();
     }
 }
 
@@ -635,7 +586,6 @@ void Backend::zoomOut() {
     if (m_fontSize > 14) {
         --m_fontSize;
         emit fontSizeChanged();
-        scheduleLineHeight();
     }
 }
 
@@ -643,7 +593,6 @@ void Backend::resetZoom() {
     if (m_fontSize != 19) {
         m_fontSize = 19;
         emit fontSizeChanged();
-        scheduleLineHeight();
     }
 }
 
@@ -652,7 +601,6 @@ void Backend::runAnalysis() {
     m_analysis = Phonetics::analyzeDocument(text, m_bpm);
     if (m_highlighter)
         m_highlighter->setAnalysis(m_analysis);
-    scheduleLineHeight();
     rebuildMetricsAndFamilies();
     refreshActiveLineTelemetry();
     rebuildSongMap();

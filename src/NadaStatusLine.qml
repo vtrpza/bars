@@ -44,10 +44,14 @@ Rectangle {
 
     readonly property bool trackVisible: root.hasTrack || root.playerErrorText !== ""
     readonly property bool mirrored: LayoutMirroring.enabled
+    // Keep the error label's max width independent of the left row's own width
+    // so Layout doesn't re-enter polish recursively at narrow widths.
+    readonly property real errorMaxWidth: Math.min(560, Math.max(120, root.width - 560))
     readonly property real effectiveSeekRatio: root.playerErrorText !== ""
                                                      ? 0
                                                      : Math.max(0, Math.min(1, root.seekRatio))
     property real pressedSeekRatio: 0
+    property real savedOpacity: 0
 
     width: parent && parent.width > 0 ? parent.width : 1200
     height: 30
@@ -57,6 +61,24 @@ Rectangle {
     clip: true
 
     NadaTokens { id: tk }
+
+    onSavedFlashChanged: {
+        if (root.savedFlash) {
+            savedFade.stop()
+            root.savedOpacity = 1
+        } else if (root.savedOpacity > 0) {
+            savedFade.restart()
+        }
+    }
+
+    NumberAnimation {
+        id: savedFade
+        target: root
+        property: "savedOpacity"
+        to: 0
+        duration: tk.savedFadeMs
+        easing.type: Easing.Linear
+    }
 
     function segmentWeight(entry) {
         const bars = Number(entry && entry.targetBars) || 0
@@ -133,14 +155,6 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
             spacing: 9
 
-            Rectangle {
-                Layout.preferredWidth: 2
-                Layout.preferredHeight: 2
-                radius: 1
-                color: tk.ink30
-                visible: hairline.visible
-            }
-
             Item {
                 id: hairline
                 objectName: "nadaPlanHairline"
@@ -208,11 +222,12 @@ Rectangle {
             }
 
             Rectangle {
+                objectName: "nadaPlanSeparator"
                 Layout.preferredWidth: 2
                 Layout.preferredHeight: 2
                 radius: 1
                 color: tk.ink30
-                visible: root.planErrorText !== ""
+                visible: hairline.visible
             }
 
             Label {
@@ -222,16 +237,25 @@ Rectangle {
                 text: (root.fileName !== "" ? root.fileName : qsTr("Untitled"))
                       + (root.dirty ? " ●" : "")
                 font.family: "JetBrainsMono Nerd Font"
-                font.pixelSize: 11
+                font.pixelSize: 10
                 color: tk.ink72
                 elide: Text.ElideMiddle
                 verticalAlignment: Text.AlignVCenter
             }
 
+            Rectangle {
+                objectName: "nadaErrorSeparator"
+                Layout.preferredWidth: 2
+                Layout.preferredHeight: 2
+                radius: 1
+                color: tk.ink30
+                visible: root.planErrorText !== ""
+            }
+
             Label {
                 objectName: "errorText"
                 Layout.alignment: Qt.AlignVCenter
-                Layout.maximumWidth: Math.min(560, Math.max(120, root.width - leftRow.width - 320))
+                Layout.maximumWidth: root.errorMaxWidth
                 visible: root.planErrorText !== ""
                 text: root.planErrorText !== "" ? "! " + root.planErrorText : ""
                 font.pixelSize: 11
@@ -247,10 +271,17 @@ Rectangle {
             Label {
                 objectName: "errorDismissButton"
                 Layout.alignment: Qt.AlignVCenter
+                Layout.minimumWidth: 22
+                Layout.preferredWidth: 22
+                Layout.minimumHeight: 22
+                Layout.preferredHeight: 22
                 visible: root.planErrorText !== ""
                 text: "×"
                 font.pixelSize: 12
                 color: dismissPlanHover.hovered ? tk.ink100 : tk.ink45
+                Behavior on color { ColorAnimation { duration: tk.hoverMs } }
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
                 Accessible.name: qsTr("Close")
                 Accessible.role: Accessible.Button
 
@@ -264,6 +295,7 @@ Rectangle {
             }
 
             Rectangle {
+                objectName: "nadaSectionSeparator"
                 Layout.preferredWidth: 2
                 Layout.preferredHeight: 2
                 radius: 1
@@ -276,9 +308,14 @@ Rectangle {
                 objectName: "nadaSection"
                 Layout.alignment: Qt.AlignVCenter
                 Layout.maximumWidth: root.width < 900 ? 110 : 160
+                Layout.minimumWidth: 22
+                Layout.preferredWidth: Math.min(root.width < 900 ? 110 : 160,
+                                                Math.max(implicitWidth, 22))
+                Layout.minimumHeight: 22
+                Layout.preferredHeight: 22
                 visible: root.hasPlan && root.planErrorText === "" && root.sectionLabel !== ""
                 text: root.sectionLabel
-                font.pixelSize: 12
+                font.pixelSize: 11
                 color: tk.ink85
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
@@ -293,6 +330,7 @@ Rectangle {
             }
 
             Rectangle {
+                objectName: "nadaCountSeparator"
                 Layout.preferredWidth: 2
                 Layout.preferredHeight: 2
                 radius: 1
@@ -320,7 +358,7 @@ Rectangle {
                     Label {
                         text: root.countLabel()
                         font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 11
+                        font.pixelSize: 10
                         color: tk.ink72
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -328,7 +366,7 @@ Rectangle {
                         visible: root.excessBars > 0
                         text: root.excessBars > 0 ? qsTr("+%1").arg(root.excessBars) : ""
                         font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 11
+                        font.pixelSize: 10
                         font.weight: 600
                         color: tk.ink100
                         verticalAlignment: Text.AlignVCenter
@@ -351,7 +389,7 @@ Rectangle {
                 visible: root.lineCol !== ""
                 text: root.lineCol
                 font.family: "JetBrainsMono Nerd Font"
-                font.pixelSize: 11
+                font.pixelSize: 10
                 color: tk.ink72
                 verticalAlignment: Text.AlignVCenter
             }
@@ -412,8 +450,9 @@ Rectangle {
                         anchors.centerIn: parent
                         text: root.bpmText
                         font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 11
+                        font.pixelSize: 10
                         color: bpmHover.hovered ? tk.ink100 : tk.ink72
+                        Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                         LayoutMirroring.enabled: false
                     }
 
@@ -437,9 +476,13 @@ Rectangle {
                 id: modeSegment
                 objectName: "nadaModeSegment"
                 Layout.alignment: Qt.AlignVCenter
+                Layout.minimumWidth: 22
+                Layout.preferredWidth: Math.max(implicitWidth, 22)
+                Layout.minimumHeight: 22
+                Layout.preferredHeight: 22
                 visible: root.showMode && root.modeText !== ""
                 text: root.modeText
-                font.pixelSize: 11
+                font.pixelSize: 10
                 color: tk.ink45
                 verticalAlignment: Text.AlignVCenter
                 Accessible.name: text
@@ -518,10 +561,22 @@ Rectangle {
                     }
                 }
 
+                PropertyAnimation {
+                    id: playPulseAnim
+                    target: playState
+                    property: "opacity"
+                    from: 0.35
+                    to: 1.0
+                    duration: tk.tapPulseMs
+                    easing.type: Easing.OutCubic
+                }
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.playClicked()
+                    onClicked: {
+                        playPulseAnim.restart()
+                        root.playClicked()
+                    }
                 }
             }
 
@@ -546,21 +601,21 @@ Rectangle {
                     Label {
                         text: root.positionText
                         font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 11
+                        font.pixelSize: 10
                         color: tk.ink85
                         verticalAlignment: Text.AlignVCenter
                     }
                     Label {
                         text: "/"
                         font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 11
+                        font.pixelSize: 10
                         color: tk.ink45
                         verticalAlignment: Text.AlignVCenter
                     }
                     Label {
                         text: root.durationText
                         font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 11
+                        font.pixelSize: 10
                         color: tk.ink45
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -608,6 +663,7 @@ Rectangle {
                         text: "×"
                         font.pixelSize: 12
                         color: transportDismissHover.hovered ? tk.ink100 : tk.ink45
+                        Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                         width: 18
                         height: 18
                         horizontalAlignment: Text.AlignHCenter
@@ -627,19 +683,22 @@ Rectangle {
             }
 
             Rectangle {
+                objectName: "nadaSavedSeparator"
                 Layout.preferredWidth: 2
                 Layout.preferredHeight: 2
                 radius: 1
                 color: tk.ink30
-                visible: root.savedFlash
+                visible: root.savedOpacity > 0
+                opacity: root.savedOpacity
             }
 
             Label {
                 objectName: "nadaSavedFlash"
                 Layout.alignment: Qt.AlignVCenter
-                visible: root.savedFlash
+                visible: root.savedOpacity > 0
+                opacity: root.savedOpacity
                 text: qsTr("Saved")
-                font.pixelSize: 11
+                font.pixelSize: 10
                 font.weight: 600
                 color: tk.ink85
                 verticalAlignment: Text.AlignVCenter
@@ -664,6 +723,8 @@ Rectangle {
         function ratioAt(mouseX) {
             if (width <= 0)
                 return 0
+            if (root.mirrored)
+                return Math.max(0, Math.min(1, (width - mouseX) / width))
             return Math.max(0, Math.min(1, mouseX / width))
         }
         onPressed: function(mouse) {

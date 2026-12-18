@@ -29,6 +29,7 @@ public:
     void setCursorLine(int line);
     void setCursorPosition(int line, int column);
     void refreshPalette();
+    int rehighlightCount() const { return m_rehighlightCount; }
 
 protected:
     void highlightBlock(const QString &text) override;
@@ -47,5 +48,6 @@ private:
     bool m_dimmed = false;
     int m_cursorLine = -1;
     int m_cursorColumn = -1;
+    int m_rehighlightCount = 0;
     QVector<Phonetics::LineAnalysis> m_lines;
 };

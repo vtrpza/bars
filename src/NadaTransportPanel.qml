@@ -48,25 +48,6 @@ Rectangle {
         return root.player ? root.player.playerError : ""
     }
 
-    function urlWidth() {
-        const fw = controlsFlow ? controlsFlow.width : 0
-        if (fw <= 0)
-            return 240
-        if (root.compact)
-            return Math.min(560, Math.max(240, fw))
-        const fixed = 1 + 56 + root.seekWidth() + 66 + 50 + 132 + 78 + 7 * 14
-        return Math.min(560, Math.max(240, fw - fixed))
-    }
-
-    function seekWidth() {
-        const fw = controlsFlow ? controlsFlow.width : 0
-        if (fw <= 0)
-            return 140
-        if (root.compact)
-            return Math.min(320, Math.max(140, fw - 374))
-        return Math.min(320, Math.max(140, fw * 0.22))
-    }
-
     function formatTime(ms) {
         if (!(ms >= 0))
             return "--:--"
@@ -106,6 +87,7 @@ Rectangle {
     height: (root.compact ? 90 : 56) + (root.playerError() !== "" ? 28 : 0)
     implicitHeight: height
     color: "transparent"
+    clip: true
     z: 10
     LayoutMirroring.enabled: root.rightToLeft
     LayoutMirroring.childrenInherit: true
@@ -164,343 +146,234 @@ Rectangle {
         anchors.topMargin: root.compact ? 10 : 13
         anchors.bottomMargin: root.compact ? 10 : 13
 
-        Flow {
-            id: controlsFlow
-            width: parent.width
-            spacing: 14
+        GridLayout {
+            id: rowsGrid
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            columns: root.compact ? 1 : 2
+            columnSpacing: 14
+            rowSpacing: 8
 
-            Item {
-                id: urlBox
-                width: root.urlWidth()
-                height: 28
+            RowLayout {
+                id: rowA
+                objectName: "transportRowA"
+                Layout.fillWidth: true
+                Layout.maximumWidth: root.compact ? Number.POSITIVE_INFINITY : 645
+                Layout.preferredHeight: 28
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 14
 
-                TextField {
-                    id: trackUrlField
-                    objectName: "trackUrlField"
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    height: 28
-                    placeholderText: qsTr("Paste a YouTube link")
-                    placeholderTextColor: tk.ink45
-                    color: tk.ink85
-                    selectionColor: tk.sel
-                    selectedTextColor: tk.fg
-                    font.family: "JetBrainsMono Nerd Font"
-                    font.pixelSize: 12
-                    verticalAlignment: TextInput.AlignVCenter
-                    leftPadding: 0
-                    rightPadding: 20
-                    topPadding: 0
-                    bottomPadding: 0
-                    selectByMouse: true
-                    activeFocusOnTab: true
-                    Accessible.name: qsTr("Paste a YouTube link")
+                Item {
+                    id: urlBox
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 240
+                    Layout.maximumWidth: 560
+                    Layout.preferredWidth: 400
+                    Layout.preferredHeight: 28
+                    implicitWidth: 240
+                    implicitHeight: 28
 
-                    background: Rectangle {
-                        color: "transparent"
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            height: 1
-                            color: trackUrlField.activeFocus ? tk.accent : tk.ink14
+                    TextField {
+                        id: trackUrlField
+                        objectName: "trackUrlField"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 28
+                        placeholderText: ""
+                        color: tk.ink85
+                        selectionColor: tk.sel
+                        selectedTextColor: tk.fg
+                        font.family: "JetBrainsMono Nerd Font"
+                        font.pixelSize: 11
+                        verticalAlignment: TextInput.AlignVCenter
+                        leftPadding: 0
+                        rightPadding: 20
+                        topPadding: 0
+                        bottomPadding: 0
+                        selectByMouse: true
+                        activeFocusOnTab: true
+                        Accessible.name: qsTr("Paste a YouTube link")
+
+                        background: Rectangle {
+                            color: "transparent"
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: 1
+                                color: trackUrlField.activeFocus ? tk.accent : tk.ink14
+                            }
+                        }
+
+                        onAccepted: {
+                            if (root.player)
+                                root.player.playUrl(trackUrlField.text)
+                            root.escapeRequested()
+                        }
+                        Keys.onEscapePressed: function(event) {
+                            root.escapeRequested()
+                            event.accepted = true
                         }
                     }
 
-                    onAccepted: {
-                        if (root.player)
-                            root.player.playUrl(trackUrlField.text)
-                        root.escapeRequested()
+                    Label {
+                        id: trackUrlPlaceholder
+                        objectName: "trackUrlPlaceholder"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.rightMargin: 20
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: trackUrlField.text === ""
+                        text: qsTr("Paste a YouTube link")
+                        font.family: "JetBrainsMono Nerd Font"
+                        font.pixelSize: 11
+                        color: tk.ink45
+                        elide: Text.ElideRight
+                        verticalAlignment: Text.AlignVCenter
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.IBeamCursor
+                            onClicked: trackUrlField.forceActiveFocus()
+                        }
                     }
-                    Keys.onEscapePressed: function(event) {
-                        root.escapeRequested()
-                        event.accepted = true
+
+                    Label {
+                        id: trackUrlClearButton
+                        objectName: "trackUrlClearButton"
+                        visible: trackUrlField.text !== ""
+                        anchors.right: parent.right
+                        anchors.rightMargin: 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 18
+                        height: 18
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: "×"
+                        font.pixelSize: 12
+                        color: clearHover.hovered ? tk.ink100 : tk.ink45
+                        Behavior on color { ColorAnimation { duration: tk.hoverMs } }
+                        activeFocusOnTab: true
+                        Accessible.name: qsTr("Clear")
+                        Accessible.role: Accessible.Button
+
+                        Rectangle {
+                            anchors.fill: parent
+                            color: "transparent"
+                            border.width: 1
+                            border.color: tk.accent
+                            radius: tk.chipRadius
+                            visible: trackUrlClearButton.activeFocus
+                        }
+                        HoverHandler { id: clearHover }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.clearUrl()
+                        }
+                        Keys.onReturnPressed: function(event) { root.clearUrl(); event.accepted = true }
+                        Keys.onEnterPressed: function(event) { root.clearUrl(); event.accepted = true }
+                        Keys.onSpacePressed: function(event) { root.clearUrl(); event.accepted = true }
+                        Keys.onEscapePressed: function(event) { root.escapeRequested(); event.accepted = true }
                     }
                 }
 
-                Label {
-                    id: trackUrlClearButton
-                    objectName: "trackUrlClearButton"
-                    visible: trackUrlField.text !== ""
-                    anchors.right: parent.right
-                    anchors.rightMargin: 2
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 18
-                    height: 18
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    text: "×"
-                    font.pixelSize: 12
-                    color: clearHover.hovered ? tk.ink100 : tk.ink45
+                Item {
+                    Layout.preferredWidth: 1
+                    Layout.minimumWidth: 1
+                    Layout.maximumWidth: 1
+                    Layout.preferredHeight: 16
+                    Layout.alignment: Qt.AlignVCenter
+
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 1
+                        height: 16
+                        color: tk.ink14
+                    }
+                }
+
+                Item {
+                    id: playPauseButton
+                    objectName: "playPauseButton"
+                    Layout.preferredWidth: 56
+                    Layout.minimumWidth: 56
+                    Layout.maximumWidth: 56
+                    Layout.preferredHeight: 28
+                    Layout.alignment: Qt.AlignVCenter
                     activeFocusOnTab: true
-                    Accessible.name: qsTr("Clear")
+                    readonly property bool playing: root.playbackState() === "playing"
+                    readonly property string text: root.playbackState() === "playing"
+                                                    ? qsTr("Pause")
+                                                    : (root.playbackState() === "loading" ? qsTr("Cancel") : qsTr("Play"))
+                    Accessible.name: text
                     Accessible.role: Accessible.Button
 
+                    Label {
+                        id: playLabel
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: playPauseButton.text
+                        font.pixelSize: 11
+                        color: playPauseButton.playing ? tk.accent : (playHover.hovered ? tk.ink100 : tk.ink85)
+                        Behavior on color { ColorAnimation { duration: tk.hoverMs } }
+                    }
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: playLabel.bottom
+                        anchors.topMargin: 2
+                        width: playLabel.implicitWidth
+                        height: 1
+                        color: tk.accent
+                        visible: playPauseButton.playing
+                    }
                     Rectangle {
                         anchors.fill: parent
                         color: "transparent"
                         border.width: 1
                         border.color: tk.accent
                         radius: tk.chipRadius
-                        visible: trackUrlClearButton.activeFocus
+                        visible: playPauseButton.activeFocus
                     }
-                    HoverHandler { id: clearHover }
+                    HoverHandler { id: playHover }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.clearUrl()
+                        onClicked: root.togglePlayback()
                     }
-                    Keys.onReturnPressed: function(event) { root.clearUrl(); event.accepted = true }
-                    Keys.onEnterPressed: function(event) { root.clearUrl(); event.accepted = true }
-                    Keys.onSpacePressed: function(event) { root.clearUrl(); event.accepted = true }
+                    Keys.onReturnPressed: function(event) { root.togglePlayback(); event.accepted = true }
+                    Keys.onEnterPressed: function(event) { root.togglePlayback(); event.accepted = true }
+                    Keys.onSpacePressed: function(event) { root.togglePlayback(); event.accepted = true }
                     Keys.onEscapePressed: function(event) { root.escapeRequested(); event.accepted = true }
                 }
             }
 
-            Item {
-                width: 1
-                height: 28
-
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 1
-                    height: 16
-                    color: tk.ink14
-                }
-            }
-
-            Item {
-                id: playPauseButton
-                objectName: "playPauseButton"
-                width: 56
-                height: 28
-                activeFocusOnTab: true
-                readonly property bool playing: root.playbackState() === "playing"
-                readonly property string text: root.playbackState() === "playing"
-                                                ? qsTr("Pause")
-                                                : (root.playbackState() === "loading" ? qsTr("Cancel") : qsTr("Play"))
-                Accessible.name: text
-                Accessible.role: Accessible.Button
-
-                Label {
-                    id: playLabel
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: playPauseButton.text
-                    font.pixelSize: 12
-                    color: playPauseButton.playing ? tk.accent : (playHover.hovered ? tk.ink100 : tk.ink85)
-                }
-                Rectangle {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.top: playLabel.bottom
-                    anchors.topMargin: 2
-                    width: playLabel.implicitWidth
-                    height: 1
-                    color: tk.accent
-                    visible: playPauseButton.playing
-                }
-                Rectangle {
-                    anchors.fill: parent
-                    color: "transparent"
-                    border.width: 1
-                    border.color: tk.accent
-                    radius: tk.chipRadius
-                    visible: playPauseButton.activeFocus
-                }
-                HoverHandler { id: playHover }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.togglePlayback()
-                }
-                Keys.onReturnPressed: function(event) { root.togglePlayback(); event.accepted = true }
-                Keys.onEnterPressed: function(event) { root.togglePlayback(); event.accepted = true }
-                Keys.onSpacePressed: function(event) { root.togglePlayback(); event.accepted = true }
-                Keys.onEscapePressed: function(event) { root.escapeRequested(); event.accepted = true }
-            }
-
-            Slider {
-                id: seekSlider
-                objectName: "seekSlider"
-                width: root.seekWidth()
-                height: 28
-                from: 0
-                to: Math.max(1, root.durationMs())
-                stepSize: 1000
-                enabled: root.durationMs() > 0
-                         && (root.playbackState() === "playing" || root.playbackState() === "paused")
-                value: seekSlider.pressed ? root.dragMs : Math.min(root.positionMs(), seekSlider.to)
-                padding: 0
-                leftPadding: 4
-                rightPadding: 4
-                topPadding: 0
-                bottomPadding: 0
-                hoverEnabled: true
-                activeFocusOnTab: true
-                Accessible.name: qsTr("Track position")
-                Accessible.role: Accessible.Slider
-
-                onPressedChanged: {
-                    if (seekSlider.pressed) {
-                        root.dragMs = root.positionMs()
-                    } else if (root.player) {
-                        root.player.seekToMs(Math.round(root.dragMs))
-                    }
-                }
-                onMoved: root.dragMs = seekSlider.value
-
-                background: Rectangle {
-                    x: seekSlider.leftPadding
-                    y: seekSlider.topPadding + seekSlider.availableHeight / 2 - height / 2
-                    width: seekSlider.availableWidth
-                    height: 2
-                    radius: 1
-                    color: tk.ink12
-
-                    Rectangle {
-                        x: 0
-                        y: 0
-                        width: seekSlider.visualPosition * parent.width
-                        height: parent.height
-                        radius: 1
-                        color: tk.accent
-                    }
-                }
-
-                handle: Rectangle {
-                    x: seekSlider.leftPadding
-                       + seekSlider.visualPosition * (seekSlider.availableWidth - width)
-                    y: seekSlider.topPadding + seekSlider.availableHeight / 2 - height / 2
-                    width: 8
-                    height: 8
-                    radius: 4
-                    color: seekSlider.enabled ? tk.ink85 : tk.ink45
-                    border.width: 1
-                    border.color: tk.bg
-                }
-            }
-
-            Item {
-                id: timeBox
-                width: timeRow.implicitWidth
-                height: 28
-                LayoutMirroring.enabled: false
-
-                Row {
-                    id: timeRow
-                    anchors.verticalCenter: parent.verticalCenter
-                    LayoutMirroring.enabled: false
-                    spacing: 4
-
-                    Label {
-                        id: positionLabel
-                        objectName: "positionLabel"
-                        text: root.formatTime(seekSlider.pressed ? root.dragMs : root.positionMs())
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 11
-                        color: tk.ink85
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    Label {
-                        text: "/"
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 11
-                        color: tk.ink45
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    Label {
-                        id: durationLabel
-                        objectName: "durationLabel"
-                        text: root.formatTime(root.durationMs())
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 11
-                        color: tk.ink45
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                }
-            }
-
-            Item {
-                id: loopButton
-                objectName: "loopButton"
-                property bool checked: false
-                readonly property string text: qsTr("Loop")
-                width: 50
-                height: 28
-                activeFocusOnTab: true
-                Accessible.name: qsTr("Loop")
-                Accessible.role: Accessible.Button
-
-                Label {
-                    id: loopLabel
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: loopButton.text
-                    font.pixelSize: 12
-                    color: loopButton.checked ? tk.ink85 : tk.ink45
-                }
-                Rectangle {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.top: loopLabel.bottom
-                    anchors.topMargin: 2
-                    width: loopLabel.implicitWidth
-                    height: 1
-                    color: tk.ink85
-                    visible: loopButton.checked
-                }
-                Rectangle {
-                    anchors.fill: parent
-                    color: "transparent"
-                    border.width: 1
-                    border.color: tk.accent
-                    radius: tk.chipRadius
-                    visible: loopButton.activeFocus
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        loopButton.checked = !loopButton.checked
-                        if (root.player)
-                            root.player.setLoopEnabled(loopButton.checked)
-                    }
-                }
-                Keys.onPressed: function(event) {
-                    if (event.key === Qt.Key_Escape) {
-                        root.escapeRequested()
-                        event.accepted = true
-                    } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                               || event.key === Qt.Key_Space) {
-                        loopButton.checked = !loopButton.checked
-                        if (root.player)
-                            root.player.setLoopEnabled(loopButton.checked)
-                        event.accepted = true
-                    }
-                }
-            }
-
-            Row {
-                height: 28
-                spacing: 6
-
-                Label {
-                    objectName: "volumeLabel"
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Volume")
-                    font.pixelSize: 10
-                    color: tk.ink45
-                    verticalAlignment: Text.AlignVCenter
-                }
+            RowLayout {
+                id: rowB
+                objectName: "transportRowB"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 28
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 14
 
                 Slider {
-                    id: volumeSlider
-                    objectName: "volumeSlider"
-                    width: 80
-                    height: 28
+                    id: seekSlider
+                    objectName: "seekSlider"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 140
+                    Layout.maximumWidth: 320
+                    Layout.preferredWidth: 220
+                    Layout.preferredHeight: 28
+                    implicitWidth: 220
+                    implicitHeight: 28
                     from: 0
-                    to: 100
-                    stepSize: 5
+                    to: Math.max(1, root.durationMs())
+                    stepSize: 1000
+                    enabled: root.durationMs() > 0
+                             && (root.playbackState() === "playing" || root.playbackState() === "paused")
+                    value: seekSlider.pressed ? root.dragMs : Math.min(root.positionMs(), seekSlider.to)
                     padding: 0
                     leftPadding: 4
                     rightPadding: 4
@@ -508,17 +381,36 @@ Rectangle {
                     bottomPadding: 0
                     hoverEnabled: true
                     activeFocusOnTab: true
-                    Accessible.name: qsTr("Volume")
+                    Accessible.name: qsTr("Track position")
                     Accessible.role: Accessible.Slider
-                    ToolTip.text: qsTr("Volume")
-                    ToolTip.visible: volumeSlider.hovered
 
-                    onMoved: if (root.player) root.player.setVolumePercent(Math.round(volumeSlider.value))
+                    onPressedChanged: {
+                        if (seekSlider.pressed) {
+                            root.dragMs = root.positionMs()
+                        } else if (root.player) {
+                            root.player.seekToMs(Math.round(root.dragMs))
+                        }
+                    }
+                    onMoved: root.dragMs = seekSlider.value
+                    Keys.onPressed: function(event) {
+                        if (event.key === Qt.Key_Home) {
+                            if (root.player)
+                                root.player.seekToMs(0)
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_End) {
+                            if (root.player)
+                                root.player.seekToMs(Math.round(seekSlider.to))
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Escape) {
+                            root.escapeRequested()
+                            event.accepted = true
+                        }
+                    }
 
                     background: Rectangle {
-                        x: volumeSlider.leftPadding
-                        y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
-                        width: volumeSlider.availableWidth
+                        x: seekSlider.leftPadding
+                        y: seekSlider.topPadding + seekSlider.availableHeight / 2 - height / 2
+                        width: seekSlider.availableWidth
                         height: 2
                         radius: 1
                         color: tk.ink12
@@ -526,7 +418,7 @@ Rectangle {
                         Rectangle {
                             x: 0
                             y: 0
-                            width: volumeSlider.visualPosition * parent.width
+                            width: seekSlider.visualPosition * parent.width
                             height: parent.height
                             radius: 1
                             color: tk.accent
@@ -534,27 +426,230 @@ Rectangle {
                     }
 
                     handle: Rectangle {
-                        x: volumeSlider.leftPadding
-                           + volumeSlider.visualPosition * (volumeSlider.availableWidth - width)
-                        y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
+                        x: seekSlider.leftPadding
+                           + seekSlider.visualPosition * (seekSlider.availableWidth - width)
+                        y: seekSlider.topPadding + seekSlider.availableHeight / 2 - height / 2
                         width: 8
                         height: 8
                         radius: 4
-                        color: tk.ink85
+                        color: seekSlider.enabled ? tk.ink85 : tk.ink45
                         border.width: 1
                         border.color: tk.bg
                     }
                 }
-            }
 
-            Label {
-                height: 28
-                LayoutMirroring.enabled: false
-                text: qsTr("Esc closes")
-                font.family: "JetBrainsMono Nerd Font"
-                font.pixelSize: 10
-                color: tk.ink45
-                verticalAlignment: Text.AlignVCenter
+                Item {
+                    id: timeBox
+                    objectName: "timeBox"
+                    Layout.preferredWidth: timeRow.implicitWidth
+                    Layout.minimumWidth: timeRow.implicitWidth
+                    Layout.preferredHeight: 28
+                    Layout.alignment: Qt.AlignVCenter
+                    implicitWidth: timeRow.implicitWidth
+                    implicitHeight: 28
+                    LayoutMirroring.enabled: false
+
+                    Row {
+                        id: timeRow
+                        anchors.verticalCenter: parent.verticalCenter
+                        LayoutMirroring.enabled: false
+                        spacing: 4
+
+                        Label {
+                            id: positionLabel
+                            objectName: "positionLabel"
+                            text: root.formatTime(seekSlider.pressed ? root.dragMs : root.positionMs())
+                            font.family: "JetBrainsMono Nerd Font"
+                            font.pixelSize: 10
+                            color: tk.ink85
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        Label {
+                            text: "/"
+                            font.family: "JetBrainsMono Nerd Font"
+                            font.pixelSize: 10
+                            color: tk.ink45
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        Label {
+                            id: durationLabel
+                            objectName: "durationLabel"
+                            text: root.formatTime(root.durationMs())
+                            font.family: "JetBrainsMono Nerd Font"
+                            font.pixelSize: 10
+                            color: tk.ink45
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                }
+
+                Item {
+                    id: loopButton
+                    objectName: "loopButton"
+                    property bool checked: false
+                    readonly property string text: qsTr("Loop")
+                    Layout.preferredWidth: 50
+                    Layout.minimumWidth: 50
+                    Layout.maximumWidth: 50
+                    Layout.preferredHeight: 28
+                    Layout.alignment: Qt.AlignVCenter
+                    activeFocusOnTab: true
+                    Accessible.name: qsTr("Loop")
+                    Accessible.role: Accessible.Button
+
+                    Label {
+                        id: loopLabel
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: loopButton.text
+                        font.pixelSize: 11
+                        color: loopButton.checked ? tk.ink85 : tk.ink45
+                        Behavior on color { ColorAnimation { duration: tk.hoverMs } }
+                    }
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: loopLabel.bottom
+                        anchors.topMargin: 2
+                        width: loopLabel.implicitWidth
+                        height: 1
+                        color: tk.ink85
+                        visible: loopButton.checked
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "transparent"
+                        border.width: 1
+                        border.color: tk.accent
+                        radius: tk.chipRadius
+                        visible: loopButton.activeFocus
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            loopButton.checked = !loopButton.checked
+                            if (root.player)
+                                root.player.setLoopEnabled(loopButton.checked)
+                        }
+                    }
+                    Keys.onPressed: function(event) {
+                        if (event.key === Qt.Key_Escape) {
+                            root.escapeRequested()
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                                   || event.key === Qt.Key_Space) {
+                            loopButton.checked = !loopButton.checked
+                            if (root.player)
+                                root.player.setLoopEnabled(loopButton.checked)
+                            event.accepted = true
+                        }
+                    }
+                }
+
+                Row {
+                    id: volumeRow
+                    Layout.preferredWidth: volumeRow.implicitWidth
+                    Layout.minimumWidth: volumeRow.implicitWidth
+                    Layout.preferredHeight: 28
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 6
+
+                    Label {
+                        objectName: "volumeLabel"
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Volume")
+                        font.pixelSize: 9
+                        color: tk.ink45
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    Slider {
+                        id: volumeSlider
+                        objectName: "volumeSlider"
+                        width: 80
+                        height: 28
+                        from: 0
+                        to: 100
+                        stepSize: 5
+                        padding: 0
+                        leftPadding: 4
+                        rightPadding: 4
+                        topPadding: 0
+                        bottomPadding: 0
+                        hoverEnabled: true
+                        activeFocusOnTab: true
+                        Accessible.name: qsTr("Volume")
+                        Accessible.role: Accessible.Slider
+                        ToolTip.text: qsTr("Volume")
+                        ToolTip.visible: volumeSlider.hovered
+
+                        onMoved: if (root.player) root.player.setVolumePercent(Math.round(volumeSlider.value))
+                        Keys.onPressed: function(event) {
+                            if (event.key === Qt.Key_Home) {
+                                if (root.player)
+                                    root.player.setVolumePercent(0)
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_End) {
+                                if (root.player)
+                                    root.player.setVolumePercent(100)
+                                event.accepted = true
+                            } else if (event.key === Qt.Key_Escape) {
+                                root.escapeRequested()
+                                event.accepted = true
+                            }
+                        }
+
+                        background: Rectangle {
+                            x: volumeSlider.leftPadding
+                            y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
+                            width: volumeSlider.availableWidth
+                            height: 2
+                            radius: 1
+                            color: tk.ink12
+
+                            Rectangle {
+                                x: 0
+                                y: 0
+                                width: volumeSlider.visualPosition * parent.width
+                                height: parent.height
+                                radius: 1
+                                color: tk.accent
+                            }
+                        }
+
+                        handle: Rectangle {
+                            x: volumeSlider.leftPadding
+                               + volumeSlider.visualPosition * (volumeSlider.availableWidth - width)
+                            y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
+                            width: 8
+                            height: 8
+                            radius: 4
+                            color: tk.ink85
+                            border.width: 1
+                            border.color: tk.bg
+                        }
+                    }
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: 0
+                }
+
+                Label {
+                    objectName: "transportHint"
+                    Layout.preferredWidth: implicitWidth
+                    Layout.minimumWidth: implicitWidth
+                    Layout.preferredHeight: 28
+                    Layout.alignment: Qt.AlignVCenter
+                    LayoutMirroring.enabled: false
+                    text: qsTr("Esc closes")
+                    font.family: "JetBrainsMono Nerd Font"
+                    font.pixelSize: 10
+                    color: tk.ink45
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
         }
 
@@ -564,7 +659,7 @@ Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 22
+            height: 28
             visible: root.playerError() !== ""
 
             RowLayout {
@@ -577,7 +672,7 @@ Rectangle {
                     visible: root.playerError() !== ""
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    Layout.maximumHeight: 38
+                    Layout.maximumHeight: 28
                     text: root.playerError()
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
@@ -603,6 +698,7 @@ Rectangle {
                         text: transportErrorDismiss.text
                         font.pixelSize: 12
                         color: errorDismissHover.hovered ? tk.ink100 : tk.ink45
+                        Behavior on color { ColorAnimation { duration: tk.hoverMs } }
                     }
                     Rectangle {
                         anchors.fill: parent
