@@ -286,6 +286,23 @@ void Backend::newDocument() {
     runAnalysis();
 }
 
+void Backend::discardChanges() {
+    m_loading = true;
+    m_loadedText = m_savedText;
+    ++m_loadRevision;
+    emit documentReloaded();
+    m_loading = false;
+
+    if (m_dirty) {
+        m_dirty = false;
+        emit dirtyChanged();
+    }
+    m_cursorPos = 0;
+    m_cursorLine = 0;
+    m_cursorColumn = 0;
+    runAnalysis();
+}
+
 void Backend::clearError() {
     if (!m_errorMessage.isEmpty()) {
         m_errorMessage.clear();
